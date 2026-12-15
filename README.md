@@ -66,10 +66,13 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-dom-crawler/blob/main
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-2 tests · 0 PHP fixtures (counted by `kit readme`)
+10 tests · 0 PHP fixtures · 1 fuzz target (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
+## Related packages
+
+- [`laravel-rust-dom-crawler`](https://github.com/bowerbird-si/laravel-rust-dom-crawler): the Rust version of this package.
 <!-- /kit:related -->
 
 ## Contributing
