@@ -1,0 +1,2 @@
+go test fuzz v1
+string("descendant-or-self::div[@class and contains(concat(' ', normalize-space(@class), ' '), ' card ')]/following-sibling::*[1]")

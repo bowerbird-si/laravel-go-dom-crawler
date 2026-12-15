@@ -5,37 +5,540 @@ schema = 1
 [upstream]
 package = "symfony/dom-crawler"
 version = "8.2.1"
-commit = "f6bcf79d1ff209b66faeadbb2d7f16f47a4e8616"     # the full commit SHA of that release
+commit = "f6bcf79d1ff209b66faeadbb2d7f16f47a4e8616"
 license = "MIT"
 url = "https://github.com/symfony/dom-crawler"
 
-[environment]
-# The normative PHP environment, pinned by digest. Fixtures generated elsewhere are not committed.
-image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65fbb475cc0d2f75240e49a20584712bbe155b033814"
-php = "8.4"
-
-[environment.packages]
-"symfony/dom-crawler" = "v8.2.1"
-
-[regenerate]
-setup = "install-php-extensions @composer >/dev/null"
-command = "conformance/generate.sh"
-outputs = ["conformance/fixtures"]
-
 [fixtures]
-count = 0
-source = "self"
+# The fixtures come from their owner, the Rust port of symfony/dom-crawler.
+# `scripts/kit parity sync` copies them into `path`; ability ids are shared.
+count = 234
+source = "github.com/bowerbird-si/laravel-rust-dom-crawler@434f3911a60954a4450ab90e1791a3c8caeb2ebc:conformance/fixtures"
+path = "testdata/conformance"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-15
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
+# ---------------------------------------------------------------------------
+# CSS3 selector to XPath compilation (symfony/css-selector v8.2.1)
+# ---------------------------------------------------------------------------
+
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of symfony/dom-crawler"
-status = "planned"
+id = "css.converter.to_xpath"
+upstream = "CssSelectorConverter::toXPath($cssExpr, $prefix = 'descendant-or-self::')"
+status = "covered"
 core = true
+tests = [
+  "cssselector/converter_test.go::TestConverterToXPathWithPrefix",
+  "cssselector/converter_test.go::TestConverterLRUCacheAndConcurrency",
+  "conformance_test.go::TestConformanceCSSSelector/css-element-custom-prefix",
+  "testdata/conformance/css_selector.json#css-element-custom-prefix",
+  "testdata/conformance/css_selector.json#css-element-uppercase-html",
+  "testdata/conformance/css_selector.json#css-element-uppercase-xml",
+]
+
+[[ability]]
+id = "css.selectors.basic"
+upstream = "CSS type, universal, class, ID, selector lists, namespaces, and escape sequences"
+status = "covered"
+core = true
+tests = [
+  "cssselector/converter_test.go::TestTranslatorParityCases",
+  "conformance_test.go::TestConformanceCSSSelector/css-selector-list",
+  "testdata/conformance/css_selector.json#css-universal",
+  "testdata/conformance/css_selector.json#css-empty-string",
+  "testdata/conformance/css_selector.json#css-multi-class",
+  "testdata/conformance/css_selector.json#css-namespace-prefix",
+  "testdata/conformance/css_selector.json#css-escape-unicode",
+]
+
+[[ability]]
+id = "css.selectors.combinators"
+upstream = "CSS combinators: descendant (' '), child ('>'), direct adjacent ('+'), general sibling ('~')"
+status = "covered"
+core = true
+tests = [
+  "cssselector/converter_test.go::TestTranslatorParityCases",
+  "conformance_test.go::TestConformanceCSSSelector/css-combinator-chain",
+  "testdata/conformance/css_selector.json#css-combinator-descendant",
+  "testdata/conformance/css_selector.json#css-combinator-child",
+  "testdata/conformance/css_selector.json#css-combinator-adjacent",
+  "testdata/conformance/css_selector.json#css-combinator-general-sibling",
+  "testdata/conformance/css_selector.json#css-combinator-adjacent-nth-child",
+]
+
+[[ability]]
+id = "css.selectors.attributes"
+upstream = "CSS attribute matchers: [attr], =, ~=, |=, ^=, $=, *=, !=, and namespaced attributes"
+status = "covered"
+core = true
+tests = [
+  "cssselector/converter_test.go::TestTranslatorParityCases",
+  "conformance_test.go::TestConformanceCSSSelector/css-attr-namespace",
+  "testdata/conformance/css_selector.json#css-attr-exists",
+  "testdata/conformance/css_selector.json#css-attr-includes",
+  "testdata/conformance/css_selector.json#css-attr-dashmatch",
+  "testdata/conformance/css_selector.json#css-attr-prefix",
+  "testdata/conformance/css_selector.json#css-attr-suffix",
+  "testdata/conformance/css_selector.json#css-attr-substring",
+  "testdata/conformance/css_selector.json#css-attr-different",
+]
+
+[[ability]]
+id = "css.selectors.pseudo_classes"
+upstream = "Structural pseudo-classes: :root, :scope, :first-child, :last-child, :first-of-type, :last-of-type, :only-child, :only-of-type, :empty"
+status = "covered"
+core = true
+tests = [
+  "cssselector/converter_test.go::TestTranslatorParityCases",
+  "conformance_test.go::TestConformanceCSSSelector/css-pseudo-first-child",
+  "testdata/conformance/css_selector.json#css-pseudo-root",
+  "testdata/conformance/css_selector.json#css-pseudo-scope",
+  "testdata/conformance/css_selector.json#css-pseudo-last-child",
+  "testdata/conformance/css_selector.json#css-pseudo-only-of-type",
+  "testdata/conformance/css_selector.json#css-pseudo-empty",
+]
+
+[[ability]]
+id = "css.selectors.html_pseudo_classes"
+upstream = "HTML pseudo-classes: :checked, :link, :disabled, :enabled, :selected, :invalid, :hover, :visited"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCSSSelector/css-html-checked",
+  "testdata/conformance/css_selector.json#css-html-checked",
+  "testdata/conformance/css_selector.json#css-html-link",
+  "testdata/conformance/css_selector.json#css-html-disabled",
+  "testdata/conformance/css_selector.json#css-html-enabled",
+  "testdata/conformance/css_selector.json#css-html-selected",
+  "testdata/conformance/css_selector.json#css-html-hover",
+]
+
+[[ability]]
+id = "css.selectors.functions"
+upstream = "Functional pseudo-classes: :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :contains(), :lang()"
+status = "covered"
+core = true
+tests = [
+  "cssselector/converter_test.go::TestTranslatorParityCases",
+  "conformance_test.go::TestConformanceCSSSelector/css-fn-nth-child-2n-plus-1",
+  "testdata/conformance/css_selector.json#css-fn-nth-child-odd",
+  "testdata/conformance/css_selector.json#css-fn-nth-last-child-2n",
+  "testdata/conformance/css_selector.json#css-fn-nth-of-type",
+  "testdata/conformance/css_selector.json#css-fn-contains",
+  "testdata/conformance/css_selector.json#css-fn-lang-html",
+  "testdata/conformance/css_selector.json#css-fn-lang-xml",
+]
+
+[[ability]]
+id = "css.selectors.negation_and_matching"
+upstream = "Selector list pseudo-classes: :not(), :is(), :where(), :has() (including relative combinators)"
+status = "covered"
+core = true
+tests = [
+  "cssselector/converter_test.go::TestTranslatorParityCases",
+  "conformance_test.go::TestConformanceCSSSelector/css-has-list",
+  "testdata/conformance/css_selector.json#css-not-class",
+  "testdata/conformance/css_selector.json#css-is-combinators",
+  "testdata/conformance/css_selector.json#css-where-simple",
+  "testdata/conformance/css_selector.json#css-has-descendant",
+  "testdata/conformance/css_selector.json#css-has-scope",
+]
+
+[[ability]]
+id = "css.selectors.errors"
+upstream = "SyntaxErrorException and ExpressionErrorException for invalid or unsupported CSS selectors"
+status = "covered"
+core = true
+tests = [
+  "cssselector/converter_test.go::TestConverterErrorsAndLimits",
+  "conformance_test.go::TestConformanceCSSSelector/css-err-pseudo-element",
+  "testdata/conformance/css_selector.json#css-err-namespace-empty",
+  "testdata/conformance/css_selector.json#css-err-nested-not",
+  "testdata/conformance/css_selector.json#css-err-star-first-of-type",
+  "testdata/conformance/css_selector.json#css-err-scope-not-at-start",
+  "testdata/conformance/css_selector.json#css-err-pseudo-element-in-has",
+]
+
+# ---------------------------------------------------------------------------
+# Crawler construction, loading, and node management
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "crawler.construct_and_uri"
+upstream = "Crawler::__construct(), getUri(), getBaseHref(), clear(), count(), getNode(), iteration"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-empty-count",
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-clear",
+  "testdata/conformance/crawler_query.json#crawler-empty-count",
+  "testdata/conformance/crawler_query.json#crawler-uri-and-base-default",
+  "testdata/conformance/crawler_query.json#crawler-clear",
+]
+
+[[ability]]
+id = "crawler.add_content"
+upstream = "Crawler::add(), addContent(), addHtmlContent(), addXmlContent() with base href and charset detection"
+status = "covered"
+core = true
+tests = [
+  "security_test.go::TestCharsetMetaDetectionAndISO88591",
+  "security_test.go::TestXMLNoXXEOrDTDExpansion",
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-base-tag-relative",
+  "testdata/conformance/crawler_query.json#crawler-base-tag-relative",
+  "testdata/conformance/crawler_query.json#crawler-base-tag-absolute",
+  "testdata/conformance/crawler_query.json#crawler-non-html-content-ignored",
+  "testdata/conformance/crawler_query.json#crawler-xml-auto-detect",
+]
+
+[[ability]]
+id = "crawler.add_nodes"
+upstream = "Crawler::addDocument(), addNode(), addNodes(), addNodeList(), deduplication, cross-document rejection"
+status = "covered"
+core = false
+tests = [
+  "security_test.go::TestAddNodesDeduplicationAndCrossDocumentRejection",
+]
+
+# ---------------------------------------------------------------------------
+# Filtering, XPath evaluation, and namespaces
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "crawler.filter"
+upstream = "Crawler::filter($selector) in HTML and XML modes"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-filter-css-basic",
+  "testdata/conformance/crawler_query.json#crawler-filter-css-basic",
+  "testdata/conformance/crawler_query.json#crawler-filter-css-chained",
+  "testdata/conformance/crawler_query.json#crawler-filter-css-has-and-is",
+  "testdata/conformance/crawler_query.json#crawler-filter-css-nth-child",
+  "testdata/conformance/crawler_query.json#crawler-xml-case-sensitive",
+]
+
+[[ability]]
+id = "crawler.filter_xpath"
+upstream = "Crawler::filterXPath($xpath) with fake-root relativization"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-filter-xpath-relative",
+  "testdata/conformance/crawler_query.json#crawler-filter-xpath-relative",
+  "testdata/conformance/crawler_query.json#crawler-filter-xpath-self-element",
+  "testdata/conformance/crawler_query.json#crawler-filter-xpath-union",
+  "testdata/conformance/crawler_query.json#crawler-filter-xpath-parent-axis-empty",
+]
+
+[[ability]]
+id = "crawler.evaluate"
+upstream = "Crawler::evaluate($xpath) returning sub-crawler or scalar values"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-evaluate-nodes",
+  "testdata/conformance/crawler_query.json#crawler-evaluate-nodes",
+  "testdata/conformance/crawler_query.json#crawler-evaluate-count-scalar",
+  "testdata/conformance/crawler_query.json#crawler-evaluate-string-scalar",
+  "testdata/conformance/crawler_query.json#crawler-evaluate-bool-scalar",
+  "testdata/conformance/crawler_query.json#crawler-evaluate-uninitialized-error",
+]
+
+[[ability]]
+id = "crawler.namespaces"
+upstream = "Crawler::registerNamespace(), setDefaultNamespacePrefix(), automatic namespace discovery"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-xml-register-namespace",
+  "testdata/conformance/crawler_query.json#crawler-xml-default-ns-stripped",
+  "testdata/conformance/crawler_query.json#crawler-xml-multi-namespace-default-prefix",
+  "testdata/conformance/crawler_query.json#crawler-xml-custom-default-prefix",
+  "testdata/conformance/crawler_query.json#crawler-xml-register-namespace",
+  "testdata/conformance/crawler_query.json#crawler-xml-unknown-prefix-error",
+]
+
+[[ability]]
+id = "crawler.xpath_literal"
+upstream = "Crawler::xpathLiteral($s)"
+status = "covered"
+core = true
+tests = [
+  "cssselector/converter_test.go::TestXPathLiteral",
+  "conformance_test.go::TestConformanceURIResolver/xpath-lit-both-quotes",
+  "testdata/conformance/uri_resolver.json#xpath-lit-plain",
+  "testdata/conformance/uri_resolver.json#xpath-lit-both-quotes",
+  "testdata/conformance/uri_resolver.json#xpath-lit-multiple-single-and-double",
+]
+
+# ---------------------------------------------------------------------------
+# Traversal and collection operations
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "crawler.positional"
+upstream = "Crawler::eq(), first(), last(), slice()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-eq-first-last",
+  "testdata/conformance/crawler_query.json#crawler-eq-first-last",
+  "testdata/conformance/crawler_query.json#crawler-eq-out-of-bounds",
+  "testdata/conformance/crawler_query.json#crawler-first",
+  "testdata/conformance/crawler_query.json#crawler-last",
+  "testdata/conformance/crawler_query.json#crawler-slice-offset-length",
+  "testdata/conformance/crawler_query.json#crawler-slice-negative-offset",
+]
+
+[[ability]]
+id = "crawler.each_and_reduce"
+upstream = "Crawler::each(), reduce()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-reduce",
+  "testdata/conformance/crawler_query.json#crawler-reduce",
+  "testdata/conformance/crawler_query.json#crawler-filter-css-basic",
+]
+
+[[ability]]
+id = "crawler.children"
+upstream = "Crawler::children(?string $selector = null)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-children-all",
+  "testdata/conformance/crawler_query.json#crawler-children-all",
+  "testdata/conformance/crawler_query.json#crawler-children-selector",
+]
+
+[[ability]]
+id = "crawler.siblings"
+upstream = "Crawler::siblings(), nextAll(), previousAll()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-siblings",
+  "testdata/conformance/crawler_query.json#crawler-siblings",
+  "testdata/conformance/crawler_query.json#crawler-next-all",
+  "testdata/conformance/crawler_query.json#crawler-previous-all",
+]
+
+[[ability]]
+id = "crawler.ancestors"
+upstream = "Crawler::ancestors()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-ancestors",
+  "testdata/conformance/crawler_query.json#crawler-ancestors",
+]
+
+[[ability]]
+id = "crawler.matches_and_closest"
+upstream = "Crawler::matches($selector), closest($selector)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-closest-ancestor",
+  "testdata/conformance/crawler_query.json#crawler-matches-true",
+  "testdata/conformance/crawler_query.json#crawler-matches-false",
+  "testdata/conformance/crawler_query.json#crawler-closest-self",
+  "testdata/conformance/crawler_query.json#crawler-closest-ancestor",
+  "testdata/conformance/crawler_query.json#crawler-closest-none",
+]
+
+# ---------------------------------------------------------------------------
+# Content and attribute extraction
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "crawler.text"
+upstream = "Crawler::text($default, $normalizeWhitespace), innerText($normalizeWhitespace)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-text-normalized",
+  "testdata/conformance/crawler_query.json#crawler-text-normalized",
+  "testdata/conformance/crawler_query.json#crawler-text-raw",
+  "testdata/conformance/crawler_query.json#crawler-text-default-empty",
+  "testdata/conformance/crawler_query.json#crawler-text-empty-error",
+  "testdata/conformance/crawler_query.json#crawler-inner-text-normalized",
+  "testdata/conformance/crawler_query.json#crawler-inner-text-raw",
+]
+
+[[ability]]
+id = "crawler.html"
+upstream = "Crawler::html($default), outerHtml()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-html-inner",
+  "testdata/conformance/crawler_query.json#crawler-html-inner",
+  "testdata/conformance/crawler_query.json#crawler-html-default-empty",
+  "testdata/conformance/crawler_query.json#crawler-outer-html",
+]
+
+[[ability]]
+id = "crawler.attr_and_node_name"
+upstream = "Crawler::attr($attribute, $default), nodeName()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-attr-present",
+  "testdata/conformance/crawler_query.json#crawler-attr-present",
+  "testdata/conformance/crawler_query.json#crawler-attr-empty-string",
+  "testdata/conformance/crawler_query.json#crawler-attr-missing-default",
+  "testdata/conformance/crawler_query.json#crawler-attr-missing-null",
+]
+
+[[ability]]
+id = "crawler.extract"
+upstream = "Crawler::extract(array $attributes) (_text, _name, attributes)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-extract-multi",
+  "testdata/conformance/crawler_query.json#crawler-extract-single",
+  "testdata/conformance/crawler_query.json#crawler-extract-multi",
+]
+
+# ---------------------------------------------------------------------------
+# URI resolution, links, and images
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "uri.resolve"
+upstream = "UriResolver::resolve($uri, $baseUri)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceURIResolver/uri-root-relative-dot-segments",
+  "testdata/conformance/uri_resolver.json#uri-absolute-https",
+  "testdata/conformance/uri_resolver.json#uri-fragment-only",
+  "testdata/conformance/uri_resolver.json#uri-protocol-relative",
+  "testdata/conformance/uri_resolver.json#uri-root-relative-dot-segments",
+  "testdata/conformance/uri_resolver.json#uri-relative-parent",
+  "testdata/conformance/uri_resolver.json#uri-err-relative-without-base",
+]
+
+[[ability]]
+id = "link.select_and_resolve"
+upstream = "Crawler::selectLink(), link(), links(), Link::getUri(), getMethod(), getNode()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-select-link-text",
+  "testdata/conformance/crawler_query.json#crawler-select-link-text",
+  "testdata/conformance/crawler_query.json#crawler-select-link-img-alt",
+  "testdata/conformance/crawler_query.json#crawler-links-all",
+  "testdata/conformance/crawler_query.json#crawler-link-invalid-tag-error",
+]
+
+[[ability]]
+id = "image.select_and_resolve"
+upstream = "Crawler::selectImage(), image(), images(), Image::getUri(), getMethod(), getNode()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-select-image",
+  "testdata/conformance/crawler_query.json#crawler-select-image",
+  "testdata/conformance/crawler_query.json#crawler-images-all",
+]
+
+# ---------------------------------------------------------------------------
+# Forms and form fields
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "form.select_and_create"
+upstream = "Crawler::selectButton(), form(), Form::getFormNode(), getName(), getMethod(), getUri()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerForms/form-basic-get-query-merge",
+  "testdata/conformance/crawler_forms.json#form-basic-get-query-merge",
+  "testdata/conformance/crawler_forms.json#form-button-formaction-formmethod",
+  "testdata/conformance/crawler_forms.json#form-html5-external-form-attr",
+  "testdata/conformance/crawler_forms.json#form-image-submit-coordinates",
+  "testdata/conformance/crawler_forms.json#form-direct-form-element",
+  "testdata/conformance/crawler_forms.json#form-err-non-form-node",
+  "testdata/conformance/crawler_forms.json#form-err-button-without-form",
+]
+
+[[ability]]
+id = "form.fields.input_and_textarea"
+upstream = "InputFormField, TextareaFormField, FormField::getName(), getValue(), setValue(), hasValue(), isDisabled(), getLabel()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerForms/form-basic-post-and-set-values",
+  "testdata/conformance/crawler_forms.json#form-basic-post-and-set-values",
+  "testdata/conformance/crawler_forms.json#form-disabled-fieldset-first-legend-exception",
+  "testdata/conformance/crawler_forms.json#form-template-ignored-vs-turbo-stream",
+]
+
+[[ability]]
+id = "form.fields.choice"
+upstream = "ChoiceFormField (select, multiple select, checkbox, radio): select(), selectByText(), tick(), untick(), addChoice(), disableValidation()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerForms/form-select-single-default-and-select-by-text",
+  "testdata/conformance/crawler_forms.json#form-select-single-default-and-select-by-text",
+  "testdata/conformance/crawler_forms.json#form-select-by-text-action",
+  "testdata/conformance/crawler_forms.json#form-select-multiple-and-disabled-option",
+  "testdata/conformance/crawler_forms.json#form-checkbox-tick-untick",
+  "testdata/conformance/crawler_forms.json#form-radio-group-and-disabled",
+  "testdata/conformance/crawler_forms.json#form-disable-validation",
+  "testdata/conformance/crawler_forms.json#form-invalid-choice-error",
+]
+
+[[ability]]
+id = "form.fields.file"
+upstream = "FileFormField: upload(), setFilePath(), setErrorCode(), Form::getFiles(), getPhpFiles()"
+status = "covered"
+core = false
+tests = [
+  "security_test.go::TestFileFormFieldUploadAndCleanup",
+  "conformance_test.go::TestConformanceCrawlerForms/form-file-field-post-and-error-code",
+  "testdata/conformance/crawler_forms.json#form-file-field-post-and-error-code",
+  "testdata/conformance/crawler_forms.json#form-file-field-get-returns-empty",
+]
+
+[[ability]]
+id = "form.registry_and_values"
+upstream = "Form::setValues(), getValues(), getPhpValues(), has(), get(), set(), remove(), all(), disableValidation()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCrawlerForms/form-nested-brackets-and-php-values",
+  "testdata/conformance/crawler_forms.json#form-nested-brackets-and-php-values",
+  "testdata/conformance/crawler_forms.json#form-remove-field",
+  "testdata/conformance/crawler_forms.json#form-base-href-empty-vs-relative-action",
+  "testdata/conformance/crawler_forms.json#form-base-href-relative-action",
+]
+
+# ---------------------------------------------------------------------------
+# Test constraints
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "constraint.selector_assertions"
+upstream = "Test/Constraint: CrawlerSelectorExists, CrawlerSelectorCount, CrawlerSelectorTextSame, CrawlerSelectorTextContains, CrawlerAnySelectorTextSame, CrawlerAnySelectorTextContains, CrawlerSelectorAttributeValueSame"
+status = "covered"
+core = false
+tests = [
+  "laraveldomcrawler/domcrawler_test.go::TestPackageRegistrationAndServiceMiddleware",
+  "conformance_test.go::TestConformanceCrawlerQuery/crawler-constraint-exists-true",
+  "testdata/conformance/crawler_query.json#crawler-constraint-exists-true",
+  "testdata/conformance/crawler_query.json#crawler-constraint-count-true",
+  "testdata/conformance/crawler_query.json#crawler-constraint-text-same",
+  "testdata/conformance/crawler_query.json#crawler-constraint-text-contains",
+  "testdata/conformance/crawler_query.json#crawler-constraint-any-text-same",
+  "testdata/conformance/crawler_query.json#crawler-constraint-any-text-contains",
+  "testdata/conformance/crawler_query.json#crawler-constraint-attr-same",
+]

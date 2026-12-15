@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<html><head><base href=\"/docs/\"></head><body><div class=\"card\"><p>Hello</p><a href=\"intro\">Go</a></div></body></html>")
