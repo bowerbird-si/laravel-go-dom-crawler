@@ -1,13 +1,10 @@
-// Provenance: ported from symfony/dom-crawler v8.2.1 (MIT). See NOTICE.
+// Provenance: ported from symfony/dom-crawler v8.2.1 (MIT), `Crawler.php`. See NOTICE.
 
 package domcrawler
 
 import (
-	"fmt"
-	"regexp"
-	"slices"
+	"errors"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/bowerbird-si/laravel-go-dom-crawler/cssselector"
 )
@@ -17,74 +14,151 @@ type Option func(*crawlerOptions)
 
 type crawlerOptions struct {
 	uri      string
+	uriGiven bool
 	baseHref string
 	charset  string
 	limits   Limits
 }
 
-// WithURI sets the document URI on a [Crawler].
+// WithURI sets the URI of the page on the [Crawler], the second argument of `new Crawler()`. The
+// empty string is a URI of its own, as it is in PHP.
 func WithURI(uri string) Option {
-	return func(o *crawlerOptions) {
-		o.uri = uri
-	}
+	return func(o *crawlerOptions) { o.uri, o.uriGiven = uri, true }
 }
 
-// WithBaseHref sets the base href used for resolving relative URLs.
+// WithBaseHref sets the base URI relative URIs are resolved against, the third argument of
+// `new Crawler()`. Without it the page's URI is the base.
 func WithBaseHref(baseHref string) Option {
-	return func(o *crawlerOptions) {
-		o.baseHref = baseHref
-	}
+	return func(o *crawlerOptions) { o.baseHref = baseHref }
 }
 
-// WithCharset sets the character encoding used when loading HTML or XML content.
+// WithCharset sets the character encoding [Crawler.NewFromHTML] hands the content with; the
+// default is UTF-8.
 func WithCharset(charset string) Option {
-	return func(o *crawlerOptions) {
-		o.charset = charset
-	}
+	return func(o *crawlerOptions) { o.charset = charset }
 }
 
-// WithLimits sets document, selector, and XPath resource bounds.
+// WithLimits sets the safety limits for documents, selectors and queries.
 func WithLimits(limits Limits) Option {
-	return func(o *crawlerOptions) {
-		o.limits = limits
-	}
+	return func(o *crawlerOptions) { o.limits = limits }
 }
 
-// EvaluateResult holds the result of [Crawler.Evaluate], which may evaluate to
-// either a sub-crawler of matched nodes or a slice of scalar values (bool,
-// float64, or string), matching Symfony's Crawler::evaluate().
+// EvaluateResult is what [Crawler.Evaluate] answers: the nodes an expression gives, or a scalar
+// for each node of the list.
 type EvaluateResult struct {
-	// Crawler is non-nil when the XPath expression evaluated to node-sets.
+	// Crawler holds the nodes the expression gave, when it gave nodes.
 	Crawler *Crawler
-	// Values holds scalar results (bool, float64, string) per context node when
-	// the XPath expression evaluated to a non-node-set type.
+	// Values holds a boolean, a number or a string for each node of the list, when the
+	// expression gave scalars.
 	Values []any
 }
 
-// IsCrawler reports whether the evaluation returned a node-set [Crawler].
+// IsCrawler tells whether the expression gave nodes.
 func (r EvaluateResult) IsCrawler() bool { return r.Crawler != nil }
 
+// CrawlerNode is a node in a [Crawler]'s list: a node of the document, or an attribute of an
+// element.
+//
+// XPath queries return attributes as nodes of their own, so a crawler can list them:
+// `Evaluate("//a/@href")` gives one attribute node per link. A crawler never lists a namespace
+// node.
+type CrawlerNode struct {
+	// Node is the element, text, comment or other node of the document; for an attribute, the
+	// element that owns it.
+	Node *Node
+	// Attr is the attribute's place among its owner's attributes, or -1 for a document node.
+	Attr int
+}
+
+// IsAttribute tells whether the node is an attribute.
+func (n CrawlerNode) IsAttribute() bool { return n.Attr >= 0 }
+
+// Attribute returns the attribute the node is, and false for a document node.
+func (n CrawlerNode) Attribute() (Attr, bool) {
+	if !n.IsAttribute() || n.Node == nil || n.Attr >= len(n.Node.Attrs) {
+		return Attr{}, false
+	}
+	return n.Node.Attrs[n.Attr], true
+}
+
+// DocumentNode returns the element or other node of the document, and nil for an attribute.
+func (n CrawlerNode) DocumentNode() *Node {
+	if n.IsAttribute() {
+		return nil
+	}
+	return n.Node
+}
+
+// NodeName is the DOM `nodeName`: `#text`, `#comment`, the tag name, or the attribute's
+// qualified name.
+func (n CrawlerNode) NodeName() string {
+	if n.Node == nil {
+		return ""
+	}
+	if n.IsAttribute() {
+		if attr, ok := n.Attribute(); ok {
+			return attr.Name
+		}
+		return ""
+	}
+	return n.Node.NodeName()
+}
+
+// Value is the `nodeValue`: the text content of a node, or the value of an attribute.
+func (n CrawlerNode) Value() string {
+	if n.Node == nil {
+		return ""
+	}
+	if n.IsAttribute() {
+		if attr, ok := n.Attribute(); ok {
+			return attr.Value
+		}
+		return ""
+	}
+	return n.Node.TextContent()
+}
+
+// HTML is the node as `Crawler::html()` shows it: the inner HTML of a document node, or the
+// value of an attribute, escaped as text.
+func (n CrawlerNode) HTML() string {
+	if n.Node == nil {
+		return ""
+	}
+	if n.IsAttribute() {
+		return attributeHTML(n.Node, n.Attr)
+	}
+	return n.Node.InnerHTML()
+}
+
+// OuterHTML is the node as `Crawler::outerHtml()` shows it.
+func (n CrawlerNode) OuterHTML() string {
+	if n.Node == nil {
+		return ""
+	}
+	if n.IsAttribute() {
+		return attributeOuterHTML(n.Node, n.Attr)
+	}
+	return n.Node.OuterHTML()
+}
+
 // Crawler navigates and queries a list of HTML or XML DOM nodes, matching
-// Symfony's Symfony\Component\DomCrawler\Crawler.
+// `Symfony\Component\DomCrawler\Crawler`.
 type Crawler struct {
+	document               *Document
+	nodes                  []CrawlerNode
+	listed                 map[CrawlerNode]bool
+	uri                    string
+	hasURI                 bool
+	baseHref               string
+	hasBase                bool
+	isHTML                 bool
 	defaultNamespacePrefix string
 	namespaces             map[string]string
-	cachedNamespaces       map[string]cachedNS
-	uri                    string
-	baseHref               string
-	document               *Document
-	nodes                  []*Node
-	nodeIDs                map[*Node]struct{}
-	isHTML                 bool
 	limits                 Limits
 }
 
-type cachedNS struct {
-	uri string
-	ok  bool
-}
-
-// New creates an empty Crawler configured with opts.
+// New creates an empty [Crawler], matching `new Crawler(null, $uri, $baseHref)`: without a base
+// URI, the URI is the base.
 func New(opts ...Option) (*Crawler, error) {
 	var cfg crawlerOptions
 	for _, opt := range opts {
@@ -96,200 +170,257 @@ func New(opts ...Option) (*Crawler, error) {
 	if err != nil {
 		return nil, err
 	}
-	baseHref := cfg.baseHref
-	if baseHref == "" {
-		baseHref = cfg.uri
+	// A base URI given as the empty string is none, as in `new Crawler()`.
+	base, hasBase := cfg.baseHref, cfg.baseHref != ""
+	if !hasBase {
+		base, hasBase = cfg.uri, cfg.uriGiven
 	}
 	return &Crawler{
 		defaultNamespacePrefix: "default",
-		namespaces:             make(map[string]string),
-		cachedNamespaces:       make(map[string]cachedNS),
+		namespaces:             map[string]string{},
+		listed:                 map[CrawlerNode]bool{},
 		uri:                    cfg.uri,
-		baseHref:               baseHref,
-		nodeIDs:                make(map[*Node]struct{}),
+		hasURI:                 cfg.uriGiven,
+		baseHref:               base,
+		hasBase:                hasBase,
 		isHTML:                 true,
 		limits:                 limits,
 	}, nil
 }
 
-// NewFromHTML parses an HTML document and returns a Crawler positioned at its
-// document element, matching new Crawler($html, $uri, $baseHref).
-func NewFromHTML(htmlContent string, opts ...Option) (*Crawler, error) {
+func crawlerOptionsOf(opts []Option) (crawlerOptions, Limits, error) {
 	var cfg crawlerOptions
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
-	c, err := New(opts...)
+	limits, err := cfg.limits.normalized()
+	return cfg, limits, err
+}
+
+// NewFromHTML creates a [Crawler] from HTML content, matching `new Crawler($html, $uri, $baseHref)`
+// when `$html` is a string: the charset is read as [Crawler.AddContent] reads it, unless
+// [WithCharset] gives one.
+func NewFromHTML(htmlContent string, opts ...Option) (*Crawler, error) {
+	cfg, _, err := crawlerOptionsOf(opts)
+	if err != nil {
+		return nil, err
+	}
+	crawler, err := New(opts...)
 	if err != nil {
 		return nil, err
 	}
 	if cfg.charset != "" {
-		err = c.AddHTMLContent(htmlContent, cfg.charset)
+		err = crawler.AddHTMLContent(htmlContent, cfg.charset)
 	} else {
-		err = c.AddContent(htmlContent, "text/html")
+		err = crawler.AddContent(htmlContent, "text/html")
 	}
 	if err != nil {
 		return nil, err
 	}
-	return c, nil
+	return crawler, nil
 }
 
-// NewFromXML parses an XML document safely (no external entities or DTD
-// loading) and returns a Crawler positioned at its document element.
+// NewFromXML creates a [Crawler] from XML content, matching `new Crawler($xml, $uri, $baseHref)`
+// when the content type is XML: no DTD is read, and nothing is fetched.
 func NewFromXML(xmlContent string, opts ...Option) (*Crawler, error) {
-	var cfg crawlerOptions
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-	c, err := New(opts...)
+	crawler, err := New(opts...)
 	if err != nil {
 		return nil, err
 	}
-	charset := cfg.charset
-	if charset == "" {
-		charset = "UTF-8"
-	}
-	if err := c.AddXMLContent(xmlContent, charset); err != nil {
+	if err := crawler.AddXMLContent(xmlContent); err != nil {
 		return nil, err
 	}
-	return c, nil
+	return crawler, nil
 }
 
-// NewFromContent parses HTML or XML content automatically based on contentType
-// (or leading "<?xml" when contentType is empty), matching Symfony's
-// Crawler::addContent().
+// NewFromContent creates a [Crawler] from HTML or XML content, choosing by contentType, or by
+// whether the content starts with `<?xml` when contentType is empty, matching
+// `Crawler::addContent()`.
 func NewFromContent(content, contentType string, opts ...Option) (*Crawler, error) {
-	c, err := New(opts...)
+	crawler, err := New(opts...)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.AddContent(content, contentType); err != nil {
+	if err := crawler.AddContent(content, contentType); err != nil {
 		return nil, err
 	}
-	return c, nil
+	return crawler, nil
 }
 
-// URI returns the current document URI.
-func (c *Crawler) URI() string { return c.uri }
+// URI returns the URI of the page and whether one was given, matching `Crawler::getUri()`, which
+// gives null without one.
+func (c *Crawler) URI() (string, bool) { return c.uri, c.hasURI }
 
-// BaseHref returns the current base href used for relative URI resolution.
-func (c *Crawler) BaseHref() string { return c.baseHref }
+// BaseHref returns the base URI relative URIs are resolved against, `<base href>` included, and
+// whether there is one, matching `Crawler::getBaseHref()`, which gives null without one.
+func (c *Crawler) BaseHref() (string, bool) { return c.baseHref, c.hasBase }
 
-// IsHTML reports whether the crawler holds HTML (true) or XML (false).
+// Document returns the document the nodes are in, or nil before one was added.
+func (c *Crawler) Document() *Document { return c.document }
+
+// IsHTML tells whether the crawler treats the document as HTML or as XML.
 func (c *Crawler) IsHTML() bool { return c.isHTML }
 
-// Count returns the number of nodes in the current selection.
-func (c *Crawler) Count() int { return len(c.nodes) }
-
-// Node returns the node at position, or nil if out of range (Symfony's getNode()).
-func (c *Crawler) Node(position int) *Node {
-	if position < 0 || position >= len(c.nodes) {
-		return nil
-	}
-	return c.nodes[position]
-}
-
-// Nodes returns a shallow copy of the current node slice.
-func (c *Crawler) Nodes() []*Node {
-	return slices.Clone(c.nodes)
-}
-
-// Clear removes all nodes and resets the document reference.
+// Clear removes every node and forgets the document, matching `Crawler::clear()`.
 func (c *Crawler) Clear() {
 	c.nodes = nil
-	c.nodeIDs = make(map[*Node]struct{})
+	c.listed = map[CrawlerNode]bool{}
 	c.document = nil
-	c.cachedNamespaces = make(map[string]cachedNS)
 }
 
-var contentTypeXMLHTMLRe = regexp.MustCompile(`(?i)(x|ht)ml`)
+// Count returns the number of nodes in the list, matching `Crawler::count()`.
+func (c *Crawler) Count() int { return len(c.nodes) }
 
-// AddContent adds HTML or XML content based on contentType, matching Symfony's
-// Crawler::addContent($content, $type).
+// IsEmpty tells whether the list has no node.
+func (c *Crawler) IsEmpty() bool { return len(c.nodes) == 0 }
+
+// At returns the node at position, matching `Crawler::getNode($position)`: false when position
+// is outside the list.
+func (c *Crawler) At(position int) (CrawlerNode, bool) {
+	if position < 0 || position >= len(c.nodes) {
+		return CrawlerNode{}, false
+	}
+	return c.nodes[position], true
+}
+
+// Node returns the document node at position, nil for an attribute node or outside the list.
+func (c *Crawler) Node(position int) *Node {
+	node, _ := c.At(position)
+	return node.DocumentNode()
+}
+
+// Nodes returns the document nodes of the list, in order.
+func (c *Crawler) Nodes() []*Node {
+	out := make([]*Node, 0, len(c.nodes))
+	for _, node := range c.nodes {
+		if document := node.DocumentNode(); document != nil {
+			out = append(out, document)
+		}
+	}
+	return out
+}
+
+// CrawlerNodes returns every node of the list, attributes included, in order.
+func (c *Crawler) CrawlerNodes() []CrawlerNode {
+	return append([]CrawlerNode(nil), c.nodes...)
+}
+
+// AddContent adds HTML or XML content, choosing by contentType, or by whether the content
+// starts with `<?xml` when contentType is empty or "0"; a type that names neither XML nor HTML
+// adds nothing. It matches `Crawler::addContent($content, $type)`.
+//
+// The charset is read as PHP reads it: HTML from its validity as UTF-8 and a `<meta charset>`
+// tag, XML from a byte order mark and the encoding its declaration names; the label of the first
+// `<meta … charset=…>` is replaced by the charset that wins when PHP does not keep it.
+//
+// Malformed XML returns [ErrXmlParse], where PHP's `loadXML()` fails silently and leaves the
+// crawler empty.
 func (c *Crawler) AddContent(content, contentType string) error {
-	if contentType == "" {
+	bytes := []byte(content)
+	if contentType == "" || contentType == "0" {
 		if strings.HasPrefix(content, "<?xml") {
 			contentType = "application/xml"
 		} else {
 			contentType = "text/html"
 		}
 	}
-
-	m := contentTypeXMLHTMLRe.FindStringSubmatch(contentType)
-	if m == nil {
+	isXML, isMarkup := isXMLType(contentType)
+	if !isMarkup {
 		return nil
 	}
-
-	charset := "ISO-8859-1"
-	if utf8.ValidString(content) {
-		charset = "UTF-8"
+	charset, markup := contentCharset(bytes)
+	if isXML {
+		return c.AddXMLBytes(markup)
 	}
-
-	// Mirror Symfony's <meta charset=...> sniffing.
-	if loc := metaCharsetRe.FindStringSubmatchIndex(content); loc != nil {
-		candidate := content[loc[4]:loc[5]]
-		if lookupEncoding(candidate) != nil || strings.EqualFold(candidate, "utf-8") || strings.EqualFold(candidate, "utf8") {
-			charset = candidate
-		}
-	}
-
-	if strings.EqualFold(m[1], "x") {
-		return c.AddXMLContent(content, charset)
-	}
-	return c.AddHTMLContent(content, charset)
+	return c.AddHTMLBytes(markup, charset)
 }
 
-// AddHTMLContent parses HTML5 content and attaches its document element,
-// resolving any <base href> tag, matching Symfony's Crawler::addHtmlContent().
-func (c *Crawler) AddHTMLContent(content string, charset ...string) error {
-	cs := "UTF-8"
-	if len(charset) > 0 && charset[0] != "" {
-		cs = charset[0]
+// isXMLType is how `Crawler::addContent($content, $type)` reads a content type: false, false when
+// it names neither XML nor HTML, otherwise whether it is XML. PHP matches `/(x|ht)ml/i` and
+// compares what the first group captured with 'x', so only a lowercase `xml` makes the content
+// XML.
+func isXMLType(contentType string) (isXML, isMarkup bool) {
+	bytes := contentType
+	for i := 0; i+3 <= len(bytes); i++ {
+		switch {
+		case i+4 <= len(bytes) && asciiEqualFold([]byte(bytes[i:i+4]), "html"):
+			return false, true
+		case asciiEqualFold([]byte(bytes[i:i+3]), "xml"):
+			return bytes[i] == 'x', true
+		}
 	}
-	doc, err := parseHTML(content, cs, c.limits)
+	return false, false
+}
+
+// AddHTMLContent adds HTML content and resolves a `<base href>` tag, matching
+// `Crawler::addHtmlContent($content, $charset)`: the charset is UTF-8 when none is given.
+//
+// A string is read as the bytes it holds, as PHP reads it. A charset the parser knows decodes the
+// bytes as they are, byte order mark included; any other makes it sniff them.
+func (c *Crawler) AddHTMLContent(content string, charset ...string) error {
+	name := "UTF-8"
+	if len(charset) > 0 {
+		name = charset[0]
+	}
+	return c.AddHTMLBytes([]byte(content), name)
+}
+
+// AddHTMLBytes adds raw HTML bytes decoded with charset, as [Crawler.AddHTMLContent] reads them.
+func (c *Crawler) AddHTMLBytes(bytes []byte, charset string) error {
+	return c.attachHTMLDocument(parseHTMLBytes(bytes, charset, c.limits))
+}
+
+func (c *Crawler) attachHTMLDocument(doc *Document, err error) error {
 	if err != nil {
 		return err
 	}
 	if err := c.AddDocument(doc); err != nil {
 		return err
 	}
+	c.isHTML = true
 
-	// Resolve <base href="..."> if present.
-	baseCrawler, err := c.filterRelativeXPath("descendant-or-self::base")
-	if err == nil {
-		hrefs := baseCrawler.ExtractOne("href")
-		if len(hrefs) > 0 && hrefs[0] != "" {
-			baseHref := hrefs[0]
-			if c.baseHref != "" {
-				linkEl := doc.CreateElement("a")
-				linkEl.SetAttribute("href", baseHref)
-				if link, lerr := NewLink(linkEl, c.baseHref, "GET"); lerr == nil {
-					if resolved, rerr := link.URI(); rerr == nil {
-						c.baseHref = resolved
-					}
+	// Resolve the first `<base href="…">` against the base URI there is, as Symfony does.
+	base, err := c.filterRelativeXPath("descendant-or-self::base")
+	if err == nil && base.Count() > 0 {
+		if href, has := base.nodes[0].Node.attr("href"); has && href != "" {
+			if c.hasBase {
+				if resolved, err := resolveURI(href, c.baseHref, true); err == nil {
+					c.baseHref = resolved
 				}
 			} else {
-				c.baseHref = baseHref
+				c.baseHref = href
+				c.hasBase = true
 			}
 		}
 	}
 	return nil
 }
 
-// AddXMLContent parses XML content safely (no DTD loading or external entity
-// expansion) and attaches its document element, matching Symfony's
-// Crawler::addXmlContent().
+// AddXMLContent adds XML content with DTDs and external entities refused, matching
+// `Crawler::addXmlContent($content, $charset, $options)`. The charset is ignored, as PHP leaves
+// the decoding to its XML reader: a byte order mark or the declaration names it.
 func (c *Crawler) AddXMLContent(content string, charset ...string) error {
-	cs := "UTF-8"
-	if len(charset) > 0 && charset[0] != "" {
-		cs = charset[0]
+	return c.AddXMLBytes([]byte(content))
+}
+
+// AddXMLBytes adds raw XML bytes, decoded as `DOMDocument::loadXML()` decodes them: from a UTF-16
+// byte order mark, else with the encoding the declaration names, else as UTF-8.
+func (c *Crawler) AddXMLBytes(bytes []byte) error {
+	if len(bytes) > c.limits.MaxDocumentBytes {
+		return limitExceeded("max_document_bytes", c.limits.MaxDocumentBytes)
 	}
-	doc, err := parseXML(content, cs, c.limits)
+	text, err := decodeXML(bytes)
 	if err != nil {
+		c.isHTML = false
+		return err
+	}
+	doc, err := parseXML(text, c.limits)
+	if err != nil {
+		// PHP's `loadXML()` fails without a word: the crawler is left without a document, and is
+		// XML from here on all the same.
+		c.isHTML = false
 		return err
 	}
 	if err := c.AddDocument(doc); err != nil {
@@ -299,585 +430,665 @@ func (c *Crawler) AddXMLContent(content string, charset ...string) error {
 	return nil
 }
 
-// AddDocument adds the document's root element to the crawler.
+// AddDocument adds the document element of a document to the list, matching
+// `Crawler::addDocument($dom)`. A document without a document element adds nothing.
 func (c *Crawler) AddDocument(doc *Document) error {
 	if doc != nil && doc.DocumentElement != nil {
-		return c.AddNode(doc.DocumentElement)
+		return c.AddCrawlerNode(CrawlerNode{Node: doc.DocumentElement, Attr: -1})
 	}
 	return nil
 }
 
-// AddNodes adds a slice of DOM nodes to the crawler (ignoring duplicates).
+// AddNode adds a document node to the list, ignoring one that is in it already, matching
+// `Crawler::addNode($node)`. The document node stands for the document element.
+func (c *Crawler) AddNode(node *Node) error {
+	return c.AddCrawlerNode(CrawlerNode{Node: node, Attr: -1})
+}
+
+// AddNodes adds document nodes to the list, as [Crawler.AddNode] does each.
 func (c *Crawler) AddNodes(nodes []*Node) error {
-	for _, n := range nodes {
-		if err := c.AddNode(n); err != nil {
+	for _, node := range nodes {
+		if err := c.AddNode(node); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// AddNode adds a single DOM node to the crawler, rejecting nodes from a
-// different document and ignoring duplicates.
-func (c *Crawler) AddNode(node *Node) error {
-	if node == nil {
-		return nil
-	}
-	if node.Type == DocumentNode {
-		if node.OwnerDocument == nil || node.OwnerDocument.DocumentElement == nil {
+// AddCrawlerNode adds a node or an attribute node to the list, ignoring one that is in it already.
+//
+// It returns [ErrMultipleDocuments] when the crawler already holds nodes of another document.
+func (c *Crawler) AddCrawlerNode(node CrawlerNode) error {
+	if node.Node != nil && node.Node.Type == DocumentNode && !node.IsAttribute() {
+		if node.Node.OwnerDocument == nil || node.Node.OwnerDocument.DocumentElement == nil {
 			return nil
 		}
-		node = node.OwnerDocument.DocumentElement
+		node = CrawlerNode{Node: node.Node.OwnerDocument.DocumentElement, Attr: -1}
 	}
-	if c.document != nil && node.OwnerDocument != nil && c.document != node.OwnerDocument {
-		return ErrMultipleDocuments
-	}
-	if c.document == nil {
-		c.document = node.OwnerDocument
-	}
-	if _, exists := c.nodeIDs[node]; exists {
+	if node.Node == nil {
 		return nil
 	}
-	c.nodeIDs[node] = struct{}{}
-	c.nodes = append(c.nodes, node)
+	if c.document != nil && node.Node.OwnerDocument != nil && c.document != node.Node.OwnerDocument {
+		return ErrMultipleDocuments
+	}
+	if c.document == nil && node.Node.OwnerDocument != nil {
+		c.document = node.Node.OwnerDocument
+	}
+	if !c.listed[node] {
+		c.listed[node] = true
+		c.nodes = append(c.nodes, node)
+	}
 	return nil
 }
 
-// Eq returns a sub-crawler containing only the node at position (or empty if out of range).
-func (c *Crawler) Eq(position int) *Crawler {
-	if position >= 0 && position < len(c.nodes) {
-		return c.createSubCrawler([]*Node{c.nodes[position]})
+// AddCrawlerNodes adds nodes or attribute nodes to the list, as [Crawler.AddCrawlerNode] does
+// each.
+func (c *Crawler) AddCrawlerNodes(nodes []CrawlerNode) error {
+	for _, node := range nodes {
+		if err := c.AddCrawlerNode(node); err != nil {
+			return err
+		}
 	}
-	return c.createSubCrawler(nil)
+	return nil
 }
 
-// First returns a sub-crawler containing the first node.
+// SetDefaultNamespacePrefix sets the prefix that stands for the default namespace of an XML
+// document in XPath and CSS queries, matching `Crawler::setDefaultNamespacePrefix()`. The
+// default is "default".
+func (c *Crawler) SetDefaultNamespacePrefix(prefix string) {
+	c.defaultNamespacePrefix = prefix
+}
+
+// RegisterNamespace binds a namespace URI to a prefix for XPath queries, matching
+// `Crawler::registerNamespace($prefix, $namespace)`.
+func (c *Crawler) RegisterNamespace(prefix, namespace string) {
+	c.namespaces[prefix] = namespace
+}
+
+// XPathLiteral quotes a string as an XPath 1.0 literal (`'…`, `"…"`, or `concat(…)`), matching
+// `Crawler::xpathLiteral($s)`.
+func XPathLiteral(s string) string {
+	return cssselector.XPathLiteral(s)
+}
+
+// Eq returns a crawler with the node at position only, or no node when position is outside the
+// list, matching `Crawler::eq($position)`.
+func (c *Crawler) Eq(position int) *Crawler {
+	if node, ok := c.At(position); ok {
+		return c.subCrawler([]CrawlerNode{node})
+	}
+	return c.subCrawler(nil)
+}
+
+// First returns a crawler with the first node, or no node, matching `Crawler::first()`.
 func (c *Crawler) First() *Crawler { return c.Eq(0) }
 
-// Last returns a sub-crawler containing the last node.
-func (c *Crawler) Last() *Crawler { return c.Eq(len(c.nodes) - 1) }
+// Last returns a crawler with the last node, or no node, matching `Crawler::last()`.
+func (c *Crawler) Last() *Crawler {
+	if c.IsEmpty() {
+		return c.subCrawler(nil)
+	}
+	return c.Eq(len(c.nodes) - 1)
+}
 
-// Slice returns a sub-crawler sliced like PHP's array_slice($nodes, $offset, $length).
+// Slice returns a crawler with a part of the list, as PHP's `array_slice` takes it with offset
+// and length, negative values counting from the end; without a length, up to the end. It matches
+// `Crawler::slice($offset, $length)`.
 func (c *Crawler) Slice(offset int, length ...int) *Crawler {
-	n := len(c.nodes)
+	size := len(c.nodes)
 	start := offset
 	if start < 0 {
-		start = n + start
-		if start < 0 {
-			start = 0
-		}
+		start = max(size+start, 0)
+	} else {
+		start = min(start, size)
 	}
-	if start > n {
-		start = n
-	}
-
-	end := n
+	end := size
 	if len(length) > 0 {
-		l := length[0]
-		if l < 0 {
-			end = n + l
+		if length[0] < 0 {
+			end = max(size+length[0], start)
 		} else {
-			end = start + l
-		}
-		if end < start {
-			end = start
-		}
-		if end > n {
-			end = n
+			end = min(start+length[0], size)
 		}
 	}
-	return c.createSubCrawler(c.nodes[start:end])
+	if start >= end {
+		return c.subCrawler(nil)
+	}
+	return c.subCrawler(append([]CrawlerNode(nil), c.nodes[start:end]...))
 }
 
-// Each invokes fn for each node wrapped in a single-node Crawler and collects
-// the returned values, matching Symfony's Crawler::each().
+// Each calls fn with each node as a crawler of its own and its index, and returns what fn gave,
+// matching `Crawler::each($closure)`.
 func (c *Crawler) Each(fn func(node *Crawler, i int) any) []any {
 	out := make([]any, 0, len(c.nodes))
-	for i, n := range c.nodes {
-		out = append(out, fn(c.createSubCrawler([]*Node{n}), i))
+	for i, node := range c.nodes {
+		out = append(out, fn(c.subCrawler([]CrawlerNode{node}), i))
 	}
 	return out
 }
 
-// Reduce returns a sub-crawler keeping only nodes for which fn returns true.
+// Reduce returns a crawler with the nodes for which fn returned true, matching
+// `Crawler::reduce($closure)`.
 func (c *Crawler) Reduce(fn func(node *Crawler, i int) bool) *Crawler {
-	var kept []*Node
-	for i, n := range c.nodes {
-		if fn(c.createSubCrawler([]*Node{n}), i) {
-			kept = append(kept, n)
+	var kept []CrawlerNode
+	for i, node := range c.nodes {
+		if fn(c.subCrawler([]CrawlerNode{node}), i) {
+			kept = append(kept, node)
 		}
 	}
-	return c.createSubCrawler(kept)
+	return c.subCrawler(kept)
 }
 
-// Siblings returns all element siblings of the first node (excluding itself).
-func (c *Crawler) Siblings() (*Crawler, error) {
-	if len(c.nodes) == 0 {
-		return nil, ErrEmptyNodeList
-	}
-	first := c.nodes[0]
-	if first.Parent == nil || first.Parent.FirstChild == nil {
-		return c.createSubCrawler(nil), nil
-	}
-	return c.createSubCrawler(c.collectSiblings(first.Parent.FirstChild, true)), nil
-}
-
-// NextAll returns all following element siblings of the first node.
-func (c *Crawler) NextAll() (*Crawler, error) {
-	if len(c.nodes) == 0 {
-		return nil, ErrEmptyNodeList
-	}
-	return c.createSubCrawler(c.collectSiblings(c.nodes[0], true)), nil
-}
-
-// PreviousAll returns all preceding element siblings of the first node (in
-// reverse order walking previousSibling, matching Symfony's previousAll()).
-func (c *Crawler) PreviousAll() (*Crawler, error) {
-	if len(c.nodes) == 0 {
-		return nil, ErrEmptyNodeList
-	}
-	return c.createSubCrawler(c.collectSiblings(c.nodes[0], false)), nil
-}
-
-func (c *Crawler) collectSiblings(start *Node, forward bool) []*Node {
-	var out []*Node
-	cur := c.nodes[0]
-	for n := start; n != nil; {
-		if n != cur && n.Type == ElementNode {
-			out = append(out, n)
-		}
-		if forward {
-			n = n.NextSibling
-		} else {
-			n = n.PrevSibling
-		}
-	}
-	return out
-}
-
-// Ancestors returns all ancestor ElementNodes of the first node from parent up
-// to the document element, matching Symfony's Crawler::ancestors().
-func (c *Crawler) Ancestors() (*Crawler, error) {
-	if len(c.nodes) == 0 {
-		return nil, ErrEmptyNodeList
-	}
-	var out []*Node
-	for p := c.nodes[0].Parent; p != nil; p = p.Parent {
-		if p.Type == ElementNode {
-			out = append(out, p)
-		}
-	}
-	return c.createSubCrawler(out), nil
-}
-
-// Children returns the direct element children of the first node, or when a
-// CSS selector is provided, direct children of any node in the selection that
-// match selector, matching Symfony's Crawler::children($selector).
+// Children returns the element children of the first node; with a CSS selector, the elements
+// that are children of any node of the list and match it. It matches
+// `Crawler::children(?string $selector = null)`.
 func (c *Crawler) Children(selector ...string) (*Crawler, error) {
-	if len(c.nodes) == 0 {
+	if c.IsEmpty() {
 		return nil, ErrEmptyNodeList
 	}
-
+	if c.document == nil {
+		return nil, ErrEmptyNodeList
+	}
 	if len(selector) > 0 && selector[0] != "" {
-		parents := make(map[*Node]struct{}, len(c.nodes))
-		var roots []*Node
-		seenRoots := make(map[*Node]struct{})
-		for _, n := range c.nodes {
-			parents[n] = struct{}{}
-			r := rootNodeOf(n)
-			if _, ok := seenRoots[r]; !ok {
-				seenRoots[r] = struct{}{}
-				roots = append(roots, r)
+		// No element is the child of an attribute node, so attribute nodes match nothing.
+		parents := map[CrawlerNode]bool{}
+		for _, node := range c.nodes {
+			parents[node] = true
+		}
+		var roots []CrawlerNode
+		for _, node := range c.nodes {
+			if root := c.rootOf(node); !containsCrawlerNode(roots, root) {
+				roots = append(roots, root)
 			}
 		}
-
-		sub := c.createSubCrawler(nil)
-		for _, r := range roots {
-			candidates, err := c.matchingNodes(selector[0], r)
+		var matched []CrawlerNode
+		seen := map[CrawlerNode]bool{}
+		for _, root := range roots {
+			candidates, err := c.matchingNodes(selector[0], root)
 			if err != nil {
 				return nil, err
 			}
-			for _, cand := range candidates {
-				if cand.Parent != nil {
-					if _, ok := parents[cand.Parent]; ok {
-						_ = sub.AddNode(cand)
-					}
+			for _, candidate := range candidates {
+				parent, hasParent := c.parentOf(candidate)
+				if hasParent && parents[parent] && !seen[candidate] {
+					seen[candidate] = true
+					matched = append(matched, candidate)
 				}
 			}
 		}
-		return sub, nil
+		return c.subCrawler(matched), nil
 	}
 
 	first := c.nodes[0]
-	if first.FirstChild == nil {
-		return c.createSubCrawler(nil), nil
-	}
-	return c.createSubCrawler(c.collectSiblings(first.FirstChild, true)), nil
-}
-
-// Matches reports whether the first node matches the given CSS selector.
-func (c *Crawler) Matches(selector string) (bool, error) {
-	if len(c.nodes) == 0 {
-		return false, nil
-	}
-	node := c.nodes[0]
-	candidates, err := c.matchingNodes(selector, rootNodeOf(node))
-	if err != nil {
-		return false, err
-	}
-	for _, cand := range candidates {
-		if cand.IsSameNode(node) {
-			return true, nil
+	var children []CrawlerNode
+	if first.DocumentNode() != nil {
+		for child := first.Node.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type == ElementNode {
+				children = append(children, CrawlerNode{Node: child, Attr: -1})
+			}
 		}
 	}
-	return false, nil
+	return c.subCrawler(children), nil
 }
 
-// Closest returns a sub-crawler for the first element (starting at the first
-// node and walking ancestors) matching selector, or nil if none matches,
-// matching Symfony's Crawler::closest().
-func (c *Crawler) Closest(selector string) (*Crawler, error) {
-	if len(c.nodes) == 0 {
-		return nil, ErrEmptyNodeList
-	}
-	node := c.nodes[0]
-	matching, err := c.matchingNodes(selector, rootNodeOf(node))
+// Siblings returns the element siblings of the first node, itself left out, matching
+// `Crawler::siblings()`. For an attribute node, they are those of the element that owns it.
+func (c *Crawler) Siblings() (*Crawler, error) {
+	first, err := c.requireFirst()
 	if err != nil {
 		return nil, err
 	}
-	matchSet := make(map[*Node]struct{}, len(matching))
-	for _, m := range matching {
-		matchSet[m] = struct{}{}
+	var siblings []CrawlerNode
+	if parent, has := c.parentOf(first); has && parent.DocumentNode() != nil {
+		for child := parent.Node.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type == ElementNode && child != first.Node {
+				siblings = append(siblings, CrawlerNode{Node: child, Attr: -1})
+			}
+		}
 	}
-	for cur := node; cur != nil && cur.Type == ElementNode; cur = cur.Parent {
-		if _, ok := matchSet[cur]; ok {
-			return c.createSubCrawler([]*Node{cur}), nil
+	return c.subCrawler(siblings), nil
+}
+
+// NextAll returns the element siblings that follow the first node, matching
+// `Crawler::nextAll()`. An attribute node has none.
+func (c *Crawler) NextAll() (*Crawler, error) {
+	first, err := c.requireFirst()
+	if err != nil {
+		return nil, err
+	}
+	return c.subCrawler(c.siblingsFrom(first, func(sibling *Node) *Node { return sibling.NextSibling })), nil
+}
+
+// PreviousAll returns the element siblings before the first node, the nearest first, matching
+// `Crawler::previousAll()`. An attribute node has none.
+func (c *Crawler) PreviousAll() (*Crawler, error) {
+	first, err := c.requireFirst()
+	if err != nil {
+		return nil, err
+	}
+	return c.subCrawler(c.siblingsFrom(first, func(sibling *Node) *Node { return sibling.PrevSibling })), nil
+}
+
+// siblingsFrom lists the element siblings of first in the direction step gives, itself left out.
+// An attribute node is no one's child, so it has none.
+func (c *Crawler) siblingsFrom(first CrawlerNode, step func(*Node) *Node) []CrawlerNode {
+	if first.IsAttribute() || first.Node == nil || first.Node.Parent == nil {
+		return nil
+	}
+	var out []CrawlerNode
+	for sibling := step(first.Node); sibling != nil; sibling = step(sibling) {
+		if sibling.Type == ElementNode {
+			out = append(out, CrawlerNode{Node: sibling, Attr: -1})
+		}
+	}
+	return out
+}
+
+// Ancestors returns the element ancestors of the first node, its parent first, matching
+// `Crawler::ancestors()`. For an attribute node, they start with the element that owns it.
+func (c *Crawler) Ancestors() (*Crawler, error) {
+	first, err := c.requireFirst()
+	if err != nil {
+		return nil, err
+	}
+	var out []CrawlerNode
+	if first.IsAttribute() {
+		out = append(out, CrawlerNode{Node: first.Node, Attr: -1})
+	}
+	for parent := first.Node.Parent; parent != nil; parent = parent.Parent {
+		if parent.Type == ElementNode {
+			out = append(out, CrawlerNode{Node: parent, Attr: -1})
+		}
+	}
+	return c.subCrawler(out), nil
+}
+
+// Matches tells whether the first node of the list matches the CSS selector, matching
+// `Crawler::matches($selector)`. An attribute node matches no selector.
+func (c *Crawler) Matches(selector string) (bool, error) {
+	if c.IsEmpty() || c.document == nil {
+		return false, nil
+	}
+	first := c.nodes[0]
+	candidates, err := c.matchingNodes(selector, c.rootOf(first))
+	if err != nil {
+		return false, err
+	}
+	return containsCrawlerNode(candidates, first), nil
+}
+
+// Closest returns the nearest ancestor of the first node, itself included, that matches the CSS
+// selector, nil when none does, matching `Crawler::closest($selector)`. An attribute node is no
+// element, so it has none.
+func (c *Crawler) Closest(selector string) (*Crawler, error) {
+	first, err := c.requireFirst()
+	if err != nil {
+		return nil, err
+	}
+	candidates, err := c.matchingNodes(selector, c.rootOf(first))
+	if err != nil {
+		return nil, err
+	}
+	if first.IsAttribute() {
+		return nil, nil
+	}
+	for node := first.Node; node != nil && node.Type == ElementNode; node = node.Parent {
+		if containsCrawlerNode(candidates, CrawlerNode{Node: node, Attr: -1}) {
+			return c.subCrawler([]CrawlerNode{{Node: node, Attr: -1}}), nil
 		}
 	}
 	return nil, nil
 }
 
-// Attr returns the named attribute value of the first node and whether it was
-// present. Returns [ErrEmptyNodeList] when the crawler is empty.
+// Filter returns the nodes of the document that match the CSS selector and lie under a node of
+// the list, matching `Crawler::filter($selector)`.
+func (c *Crawler) Filter(selector string) (*Crawler, error) {
+	converter, err := cssConverter(c.isHTML, c.limits)
+	if err != nil {
+		return nil, err
+	}
+	xpath, err := converter.ToXPath(selector)
+	if err != nil {
+		return nil, convertCSSError(err)
+	}
+	return c.filterRelativeXPath(xpath)
+}
+
+// FilterXPath returns the nodes an XPath expression gives under each node of the list, which is
+// read as the parent of what it holds, matching `Crawler::filterXPath($xpath)`.
+func (c *Crawler) FilterXPath(xpath string) (*Crawler, error) {
+	rel := relativizeXPath(xpath)
+	if rel == "" {
+		return c.subCrawler(nil), nil
+	}
+	return c.filterRelativeXPath(rel)
+}
+
+// Evaluate evaluates an XPath expression for each node of the list, matching
+// `Crawler::evaluate($xpath)`: the result is a crawler when the expression gives nodes, and a
+// scalar for each node otherwise.
+func (c *Crawler) Evaluate(xpath string) (EvaluateResult, error) {
+	if c.document == nil {
+		return EvaluateResult{}, ErrUninitialized
+	}
+	// PHP evaluates per node: with no node the expression is never read.
+	if c.IsEmpty() {
+		return EvaluateResult{Values: []any{}}, nil
+	}
+	expr, err := parseXPath(xpath, c.limits)
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+	prefixes := findNamespacePrefixes(xpath)
+
+	// The kind of the first result decides: a node-set takes the node-sets of every node and
+	// drops the scalars, a scalar takes the scalars and drops the node-sets.
+	evaluation := newXPEvalCtx(c.document)
+	var nodeResults []CrawlerNode
+	gotNodes := false
+	seen := map[CrawlerNode]bool{}
+	var scalars []any
+
+	for _, node := range c.nodes {
+		value, err := evaluation.evaluate(expr, crawlerNodeRef(node), c.namespacesForNode(node, prefixes))
+		if err != nil {
+			return EvaluateResult{}, err
+		}
+		switch value.kind {
+		case xpValNodeSet:
+			gotNodes = true
+			for _, ref := range value.nodes {
+				c.collect(ref, seen, &nodeResults)
+			}
+		case xpValString:
+			scalars = append(scalars, value.str)
+		case xpValNumber:
+			scalars = append(scalars, value.num)
+		case xpValBool:
+			scalars = append(scalars, value.b)
+		}
+	}
+
+	if gotNodes {
+		return EvaluateResult{Crawler: c.subCrawler(nodeResults)}, nil
+	}
+	if scalars == nil {
+		scalars = []any{}
+	}
+	return EvaluateResult{Values: scalars}, nil
+}
+
+// crawlerNodeRef is a node of a crawler's list as the XPath evaluator reads it: an attribute
+// node as the attribute it is, so that the axes around its owner start at the owner.
+func crawlerNodeRef(node CrawlerNode) xpNodeRef {
+	if node.IsAttribute() {
+		return xpNodeRef{kind: refAttribute, node: node.Node, index: node.Attr}
+	}
+	return xpNodeRef{kind: refNode, node: node.Node}
+}
+
+// Attr returns the value of the attribute of the first node, and whether the node has it,
+// matching `Crawler::attr($attribute, null)`. On an attribute node PHP stops with a fatal `Error`;
+// the port returns [ErrNotAnElement].
 func (c *Crawler) Attr(attribute string) (string, bool, error) {
-	if len(c.nodes) == 0 {
-		return "", false, ErrEmptyNodeList
+	element, err := c.requireElement()
+	if err != nil {
+		return "", false, err
 	}
-	node := c.nodes[0]
-	if !node.HasAttribute(attribute) {
-		return "", false, nil
-	}
-	return node.GetAttribute(attribute), true, nil
+	value, has := element.Node.attr(attribute)
+	return value, has, nil
 }
 
-// AttrOr returns the named attribute value of the first node, or defaultValue
-// if the crawler is empty or the attribute is absent (matching Symfony's
-// Crawler::attr($attribute, $default)).
+// AttrOr returns the value of the attribute of the first node, or defaultValue when the list is
+// empty or the node has no such attribute, matching `Crawler::attr($attribute, $default)`.
 func (c *Crawler) AttrOr(attribute, defaultValue string) string {
-	val, ok, err := c.Attr(attribute)
-	if err != nil || !ok {
+	value, has, err := c.Attr(attribute)
+	if err != nil || !has {
 		return defaultValue
 	}
-	return val
+	return value
 }
 
-// NodeName returns the tag/node name of the first node.
+// NodeName returns the `nodeName` of the first node, matching `Crawler::nodeName()`.
 func (c *Crawler) NodeName() (string, error) {
-	if len(c.nodes) == 0 {
-		return "", ErrEmptyNodeList
+	first, err := c.requireFirst()
+	if err != nil {
+		return "", err
 	}
-	return c.nodes[0].NodeName(), nil
+	return first.NodeName(), nil
 }
 
-// Text returns the whitespace-normalized text content of the first node,
-// matching Symfony's Crawler::text(null, true).
-func (c *Crawler) Text() (string, error) {
-	if len(c.nodes) == 0 {
-		return "", ErrEmptyNodeList
+// Text returns the text of the first node, matching `Crawler::text(null, $normalizeWhitespace)`:
+// with the whitespace normalized, or as it is when normalize is false. On an attribute node this
+// is its value.
+func (c *Crawler) Text(normalize ...bool) (string, error) {
+	first, err := c.requireFirst()
+	if err != nil {
+		return "", err
 	}
-	return normalizeHTMLWhitespace(c.nodes[0].NodeValue()), nil
+	raw := first.Value()
+	if len(normalize) > 0 && !normalize[0] {
+		return raw, nil
+	}
+	return normalizeWhitespace(raw), nil
 }
 
-// TextRaw returns the unnormalized text content of the first node, matching
-// Symfony's Crawler::text(null, false).
-func (c *Crawler) TextRaw() (string, error) {
-	if len(c.nodes) == 0 {
-		return "", ErrEmptyNodeList
-	}
-	return c.nodes[0].NodeValue(), nil
-}
-
-// TextOr returns the text of the first node or defaultValue when the crawler is
-// empty. Set normalize to false to disable whitespace normalization.
+// TextOr returns the text of the first node, or defaultValue when the list is empty, matching
+// `Crawler::text($default, $normalizeWhitespace)`.
 func (c *Crawler) TextOr(defaultValue string, normalize ...bool) string {
-	if len(c.nodes) == 0 {
+	text, err := c.Text(normalize...)
+	if err != nil {
 		return defaultValue
 	}
-	norm := true
-	if len(normalize) > 0 {
-		norm = normalize[0]
-	}
-	txt := c.nodes[0].NodeValue()
-	if norm {
-		return normalizeHTMLWhitespace(txt)
-	}
-	return txt
+	return text
 }
 
-// InnerText returns the first direct text/CDATA child of the first node,
-// excluding descendant element text, matching Symfony's Crawler::innerText().
+// InnerText returns the first text child of the first node, skipping children of whitespace only
+// when the whitespace is normalized, matching `Crawler::innerText($normalizeWhitespace)`. On an
+// attribute node this is its value.
 func (c *Crawler) InnerText(normalize ...bool) (string, error) {
-	if len(c.nodes) == 0 {
-		return "", ErrEmptyNodeList
+	first, err := c.requireFirst()
+	if err != nil {
+		return "", err
 	}
-	norm := true
-	if len(normalize) > 0 {
-		norm = normalize[0]
+	normalized := len(normalize) == 0 || normalize[0]
+	if first.IsAttribute() {
+		value := first.Value()
+		if normalized {
+			return normalizeWhitespace(value), nil
+		}
+		return value, nil
 	}
-	for ch := c.nodes[0].FirstChild; ch != nil; ch = ch.NextSibling {
-		if ch.Type != TextNode && ch.Type != CDATASectionNode {
+	for child := first.Node.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type != TextNode && child.Type != CDATASectionNode {
 			continue
 		}
-		if !norm {
-			return ch.Data, nil
+		if !normalized {
+			return child.Data, nil
 		}
-		if phpTrim(ch.Data) != "" {
-			return normalizeHTMLWhitespace(ch.Data), nil
+		if phpTrim(child.Data) != "" {
+			return normalizeWhitespace(child.Data), nil
 		}
 	}
 	return "", nil
 }
 
-// HTML returns the inner HTML of the first node, matching Symfony's Crawler::html().
+// HTML returns the inner HTML of the first node, matching `Crawler::html()`: on an attribute
+// node, its value escaped as text.
 func (c *Crawler) HTML() (string, error) {
-	if len(c.nodes) == 0 {
-		return "", ErrEmptyNodeList
+	first, err := c.requireFirst()
+	if err != nil {
+		return "", err
 	}
-	return c.nodes[0].InnerHTML(), nil
+	return first.HTML(), nil
 }
 
-// HTMLOr returns the inner HTML of the first node, or defaultValue if empty.
+// HTMLOr returns the inner HTML of the first node, or defaultValue when the list is empty,
+// matching `Crawler::html($default)`.
 func (c *Crawler) HTMLOr(defaultValue string) string {
-	if len(c.nodes) == 0 {
+	html, err := c.HTML()
+	if err != nil {
 		return defaultValue
 	}
-	return c.nodes[0].InnerHTML()
+	return html
 }
 
-// OuterHTML returns the outer HTML of the first node, matching Symfony's
-// Crawler::outerHtml().
+// OuterHTML returns the first node as HTML, matching `Crawler::outerHtml()`: on an attribute
+// node, ` name="value"`, with a leading space.
 func (c *Crawler) OuterHTML() (string, error) {
-	if len(c.nodes) == 0 {
-		return "", ErrEmptyNodeList
+	first, err := c.requireFirst()
+	if err != nil {
+		return "", err
 	}
-	return c.nodes[0].OuterHTML(), nil
+	return first.OuterHTML(), nil
 }
 
-// Extract extracts one or more attributes (plus special names "_text" and
-// "_name") from every node in the selection, matching Symfony's Crawler::extract().
+// Extract reads attributes (or `_text` and `_name`) from every node of the list, matching
+// `Crawler::extract($attributes)`: one row per node, aligned with attributes.
+//
+// On an attribute node `_text` is its value and `_name` its name; another attribute gives an
+// empty string, where PHP stops with a fatal `Error`.
 func (c *Crawler) Extract(attributes []string) [][]string {
 	out := make([][]string, 0, len(c.nodes))
-	for _, n := range c.nodes {
+	for _, node := range c.nodes {
 		row := make([]string, len(attributes))
-		for i, attr := range attributes {
-			switch attr {
-			case "_text":
-				row[i] = n.NodeValue()
-			case "_name":
-				row[i] = n.NodeName()
-			default:
-				row[i] = n.GetAttribute(attr)
-			}
+		for i, attribute := range attributes {
+			row[i] = extractedAttribute(node, attribute)
 		}
 		out = append(out, row)
 	}
 	return out
 }
 
-// ExtractOne extracts a single attribute (or "_text" / "_name") from every node,
-// matching Symfony's single-attribute Crawler::extract([$attr]).
+// ExtractOne reads one attribute (or `_text` or `_name`) from every node of the list, as
+// `Crawler::extract([$attribute])` gives it.
 func (c *Crawler) ExtractOne(attribute string) []string {
-	out := make([]string, 0, len(c.nodes))
-	for _, n := range c.nodes {
-		switch attribute {
-		case "_text":
-			out = append(out, n.NodeValue())
-		case "_name":
-			out = append(out, n.NodeName())
-		default:
-			out = append(out, n.GetAttribute(attribute))
-		}
+	rows := c.Extract([]string{attribute})
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		out[i] = row[0]
 	}
 	return out
 }
 
-// Evaluate evaluates an XPath 1.0 expression against each node in the selection,
-// matching Symfony's Crawler::evaluate().
-func (c *Crawler) Evaluate(xpath string) (EvaluateResult, error) {
-	if c.document == nil {
-		return EvaluateResult{}, ErrUninitialized
+func extractedAttribute(node CrawlerNode, attribute string) string {
+	switch attribute {
+	case "_text":
+		return node.Value()
+	case "_name":
+		return node.NodeName()
 	}
-	expr, err := parseXPath(xpath, c.limits)
-	if err != nil {
-		return EvaluateResult{}, err
+	if element := node.DocumentNode(); element != nil && element.Type == ElementNode {
+		return element.GetAttribute(attribute)
 	}
-
-	prefixes := findNamespacePrefixes(xpath)
-	var firstIsNodeSet bool
-	var sub *Crawler
-	var values []any
-
-	for i, node := range c.nodes {
-		nsMap := c.resolveNamespacesForNode(node, prefixes)
-		val, err := evalXPath(expr, c.document, node, nsMap, c.limits)
-		if err != nil {
-			return EvaluateResult{}, err
-		}
-		if i == 0 && val.kind == xpValNodeSet {
-			firstIsNodeSet = true
-			sub = c.createSubCrawler(nil)
-		}
-		if firstIsNodeSet {
-			for _, xn := range val.nodes {
-				if xn.kind == xpKindDOM && xn.node != nil {
-					_ = sub.AddNode(xn.node)
-				}
-			}
-		} else {
-			switch val.kind {
-			case xpValBool:
-				values = append(values, val.b)
-			case xpValNumber:
-				values = append(values, val.num)
-			case xpValString:
-				values = append(values, val.str)
-			default:
-				values = append(values, val.toString())
-			}
-		}
-	}
-
-	if firstIsNodeSet {
-		return EvaluateResult{Crawler: sub}, nil
-	}
-	return EvaluateResult{Values: values}, nil
+	return ""
 }
 
-// FilterXPath filters the current selection using a relativized XPath 1.0
-// expression, matching Symfony's Crawler::filterXPath().
-func (c *Crawler) FilterXPath(xpath string) (*Crawler, error) {
-	rel := relativizeXPath(xpath)
-	if rel == "" {
-		return c.createSubCrawler(nil), nil
-	}
-	return c.filterRelativeXPath(rel)
-}
-
-// Filter filters the current selection using a CSS selector compiled via
-// [cssselector.Converter], matching Symfony's Crawler::filter().
-func (c *Crawler) Filter(selector string) (*Crawler, error) {
-	conv, err := cssselector.NewConverter(
-		cssselector.WithHTML(c.isHTML),
-		cssselector.WithLimits(c.limits.SelectorLimits),
-	)
-	if err != nil {
-		return nil, err
-	}
-	xpath, err := conv.ToXPath(selector)
-	if err != nil {
-		return nil, err
-	}
-	return c.filterRelativeXPath(xpath)
-}
-
-// SelectLink selects <a> elements whose text or child <img alt> contains value,
-// matching Symfony's Crawler::selectLink().
+// SelectLink returns the `<a>` elements whose text, or the `alt` of an `<img>` in them, contains
+// value, matching `Crawler::selectLink($value)`.
 func (c *Crawler) SelectLink(value string) (*Crawler, error) {
 	lit := XPathLiteral(" " + value + " ")
-	xpath := fmt.Sprintf("descendant-or-self::a[contains(concat(' ', normalize-space(string(.)), ' '), %[1]s) or ./img[contains(concat(' ', normalize-space(string(@alt)), ' '), %[1]s)]]", lit)
+	xpath := "descendant-or-self::a[contains(concat(' ', normalize-space(string(.)), ' '), " + lit +
+		") or ./img[contains(concat(' ', normalize-space(string(@alt)), ' '), " + lit + ")]]"
 	return c.filterRelativeXPath(xpath)
 }
 
-// SelectImage selects <img> elements whose alt attribute contains value,
-// matching Symfony's Crawler::selectImage().
+// SelectImage returns the `<img>` elements whose `alt` contains value, matching
+// `Crawler::selectImage($value)`.
 func (c *Crawler) SelectImage(value string) (*Crawler, error) {
-	xpath := fmt.Sprintf("descendant-or-self::img[contains(normalize-space(string(@alt)), %s)]", XPathLiteral(value))
+	xpath := "descendant-or-self::img[contains(normalize-space(string(@alt)), " + XPathLiteral(value) + ")]"
 	return c.filterRelativeXPath(xpath)
 }
 
-// SelectButton selects submit/button/image <input> or <button> elements by
-// text, value, alt, id, or name, matching Symfony's Crawler::selectButton().
+// SelectButton returns the submit buttons whose text, value, `alt`, `id` or `name` contains
+// value, matching `Crawler::selectButton($value)`.
 func (c *Crawler) SelectButton(value string) (*Crawler, error) {
 	lowerType := `translate(@type, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")`
-	spacedLit := XPathLiteral(" " + value + " ")
-	exactLit := XPathLiteral(value)
-	xpath := fmt.Sprintf(
-		`descendant-or-self::input[((contains(%[1]s, "submit") or contains(%[1]s, "button")) and contains(concat(' ', normalize-space(string(@value)), ' '), %[2]s)) or (contains(%[1]s, "image") and contains(concat(' ', normalize-space(string(@alt)), ' '), %[2]s)) or @id=%[3]s or @name=%[3]s] | descendant-or-self::button[contains(concat(' ', normalize-space(string(.)), ' '), %[2]s) or contains(concat(' ', normalize-space(string(@value)), ' '), %[2]s) or @id=%[3]s or @name=%[3]s]`,
-		lowerType, spacedLit, exactLit,
-	)
+	spaced := XPathLiteral(" " + value + " ")
+	exact := XPathLiteral(value)
+	xpath := "descendant-or-self::input[((contains(" + lowerType + ", \"submit\") or contains(" + lowerType +
+		", \"button\")) and contains(concat(' ', normalize-space(string(@value)), ' '), " + spaced + ")) or (contains(" +
+		lowerType + ", \"image\") and contains(concat(' ', normalize-space(string(@alt)), ' '), " + spaced + ")) or @id=" +
+		exact + " or @name=" + exact + "] | descendant-or-self::button[contains(concat(' ', normalize-space(string(.)), ' '), " +
+		spaced + ") or contains(concat(' ', normalize-space(string(@value)), ' '), " + spaced + ") or @id=" + exact +
+		" or @name=" + exact + "]"
 	return c.filterRelativeXPath(xpath)
 }
 
-// Link returns a [Link] for the first node in the selection.
+// Link returns the link of the first node of the list, matching `Crawler::link($method)`: an
+// `<a>`, `<area>` or `<link>` element, with the method "GET" when none is given.
 func (c *Crawler) Link(method ...string) (*Link, error) {
-	if len(c.nodes) == 0 {
-		return nil, ErrEmptyNodeList
-	}
-	m := "GET"
-	if len(method) > 0 && method[0] != "" {
-		m = method[0]
-	}
-	return NewLink(c.nodes[0], c.baseHref, m)
-}
-
-// Links returns a slice of [Link] objects for every node in the selection.
-func (c *Crawler) Links() ([]*Link, error) {
-	out := make([]*Link, 0, len(c.nodes))
-	for _, n := range c.nodes {
-		l, err := NewLink(n, c.baseHref, "GET")
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, l)
-	}
-	return out, nil
-}
-
-// Image returns an [Image] for the first node in the selection.
-func (c *Crawler) Image() (*Image, error) {
-	if len(c.nodes) == 0 {
-		return nil, ErrEmptyNodeList
-	}
-	return NewImage(c.nodes[0], c.baseHref)
-}
-
-// Images returns a slice of [Image] objects for every node in the selection.
-func (c *Crawler) Images() ([]*Image, error) {
-	out := make([]*Image, 0, len(c.nodes))
-	for _, n := range c.nodes {
-		img, err := NewImage(n, c.baseHref)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, img)
-	}
-	return out, nil
-}
-
-// Form returns a [Form] for the first node in the selection, optionally setting
-// initial values and overriding the HTTP method.
-func (c *Crawler) Form(values map[string]any, method ...string) (*Form, error) {
-	if len(c.nodes) == 0 {
-		return nil, ErrEmptyNodeList
+	element, err := c.requireElement()
+	if err != nil {
+		return nil, err
 	}
 	m := ""
 	if len(method) > 0 {
 		m = method[0]
 	}
-	form, err := NewForm(c.nodes[0], c.uri, m, c.baseHref)
+	return NewLink(element.Node, c.baseHref, m)
+}
+
+// Links returns the link of every node of the list, each with the method "GET", matching
+// `Crawler::links()`.
+func (c *Crawler) Links() ([]*Link, error) {
+	out := make([]*Link, 0, len(c.nodes))
+	for _, node := range c.nodes {
+		if err := c.requireListElement(node); err != nil {
+			return nil, err
+		}
+		link, err := NewLink(node.Node, c.baseHref, "GET")
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, link)
+	}
+	return out, nil
+}
+
+// Image returns the image of the first node of the list, matching `Crawler::image()`: an `<img>`
+// element.
+func (c *Crawler) Image() (*Image, error) {
+	element, err := c.requireElement()
 	if err != nil {
 		return nil, err
 	}
+	return NewImage(element.Node, c.baseHref)
+}
+
+// Images returns the image of every node of the list, matching `Crawler::images()`.
+func (c *Crawler) Images() ([]*Image, error) {
+	out := make([]*Image, 0, len(c.nodes))
+	for _, node := range c.nodes {
+		if err := c.requireListElement(node); err != nil {
+			return nil, err
+		}
+		image, err := NewImage(node.Node, c.baseHref)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, image)
+	}
+	return out, nil
+}
+
+// Form returns the form of the first node of the list: a `<form>` element, or a submit button
+// whose form it finds, with values set first and method overriding the form's own when it is not
+// empty. It matches `Crawler::form(?array $values = null, ?string $method = null)`. Values are
+// in the order PHP's array has them; [InputValues] builds them from a map.
+func (c *Crawler) Form(values []ValuePair, method ...string) (*Form, error) {
+	element, err := c.requireElement()
+	if err != nil {
+		return nil, err
+	}
+	m := ""
+	if len(method) > 0 {
+		m = method[0]
+	}
+	form, err := newForm(element.Node, c.uri, m, c.baseHref)
+	if err != nil {
+		return nil, err
+	}
+	form.doc = c.document
 	if values != nil {
 		if err := form.SetValues(values); err != nil {
 			return nil, err
@@ -886,321 +1097,223 @@ func (c *Crawler) Form(values map[string]any, method ...string) (*Form, error) {
 	return form, nil
 }
 
-// SetDefaultNamespacePrefix overrides the default XML namespace prefix
-// (initially "default").
-func (c *Crawler) SetDefaultNamespacePrefix(prefix string) {
-	c.defaultNamespacePrefix = prefix
+// requireFirst is the first node of a non-empty list that has a document.
+func (c *Crawler) requireFirst() (CrawlerNode, error) {
+	if c.IsEmpty() || c.document == nil {
+		return CrawlerNode{}, ErrEmptyNodeList
+	}
+	return c.nodes[0], nil
 }
 
-// RegisterNamespace registers an XML namespace URI for prefix.
-func (c *Crawler) RegisterNamespace(prefix, namespace string) {
-	c.namespaces[prefix] = namespace
+// requireElement is the first node as an element, as `Crawler::link()`, `Image()` and `Form()`
+// need it.
+func (c *Crawler) requireElement() (CrawlerNode, error) {
+	first, err := c.requireFirst()
+	if err != nil {
+		return CrawlerNode{}, err
+	}
+	if err := c.requireElementNode(first); err != nil {
+		return CrawlerNode{}, err
+	}
+	return first, nil
 }
 
-// XPathLiteral quotes a string as an XPath 1.0 literal, matching Symfony's
-// Crawler::xpathLiteral().
-func XPathLiteral(s string) string {
-	return cssselector.XPathLiteral(s)
+func (c *Crawler) requireElementNode(node CrawlerNode) error {
+	if node.DocumentNode() != nil && node.Node.Type == ElementNode {
+		return nil
+	}
+	return notAnElement(c.phpDebugType(node))
+}
+
+// requireListElement is the node as an element, with the message of `Crawler::links()` and
+// `Images()`, which check every node of the list.
+func (c *Crawler) requireListElement(node CrawlerNode) error {
+	if node.DocumentNode() != nil && node.Node.Type == ElementNode {
+		return nil
+	}
+	return notElementList(c.phpDebugType(node))
+}
+
+// rootOf is the document node of a node, or of the element owning an attribute.
+func (c *Crawler) rootOf(node CrawlerNode) CrawlerNode {
+	root := rootNodeOf(node.Node)
+	return CrawlerNode{Node: root, Attr: -1}
+}
+
+// parentOf is the parent of a node as PHP's `DOM` has it: the owner of an attribute node.
+func (c *Crawler) parentOf(node CrawlerNode) (CrawlerNode, bool) {
+	if node.IsAttribute() {
+		return CrawlerNode{Node: node.Node, Attr: -1}, true
+	}
+	if node.Node != nil && node.Node.Parent != nil {
+		return CrawlerNode{Node: node.Node.Parent, Attr: -1}, true
+	}
+	return CrawlerNode{}, false
+}
+
+// phpDebugType is the class PHP's `get_debug_type()` reports for a node of the list.
+func (c *Crawler) phpDebugType(node CrawlerNode) string {
+	if node.IsAttribute() {
+		return "DOMAttr"
+	}
+	return phpNodeTypeOf(node.Node)
 }
 
 func (c *Crawler) filterRelativeXPath(xpath string) (*Crawler, error) {
-	sub := c.createSubCrawler(nil)
-	if c.document == nil {
-		return sub, nil
+	// PHP queries once per node, so with no node the expression is never read.
+	if c.document == nil || c.IsEmpty() {
+		return c.subCrawler(nil), nil
 	}
 	expr, err := parseXPath(xpath, c.limits)
 	if err != nil {
 		return nil, err
 	}
 	prefixes := findNamespacePrefixes(xpath)
+
+	evaluation := newXPEvalCtx(c.document)
+	var matched []CrawlerNode
+	seen := map[CrawlerNode]bool{}
 	for _, node := range c.nodes {
-		nsMap := c.resolveNamespacesForNode(node, prefixes)
-		val, err := evalXPath(expr, c.document, node, nsMap, c.limits)
+		value, err := evaluation.evaluate(expr, crawlerNodeRef(node), c.namespacesForNode(node, prefixes))
 		if err != nil {
 			return nil, err
 		}
-		if val.kind != xpValNodeSet {
-			return nil, fmt.Errorf("%w: XPath query did not return a node-set", ErrInvalidXPath)
-		}
-		for _, xn := range val.nodes {
-			if xn.kind == xpKindDOM && xn.node != nil {
-				_ = sub.AddNode(xn.node)
+		if value.kind == xpValNodeSet {
+			for _, ref := range value.nodes {
+				c.collect(ref, seen, &matched)
 			}
 		}
 	}
-	return sub, nil
+	return c.subCrawler(matched), nil
 }
 
-func (c *Crawler) matchingNodes(selector string, root *Node) ([]*Node, error) {
+func (c *Crawler) matchingNodes(selector string, root CrawlerNode) ([]CrawlerNode, error) {
 	if c.document == nil {
 		return nil, nil
 	}
-	conv, err := cssselector.NewConverter(
-		cssselector.WithHTML(c.isHTML),
-		cssselector.WithLimits(c.limits.SelectorLimits),
-	)
+	converter, err := cssConverter(c.isHTML, c.limits)
 	if err != nil {
 		return nil, err
 	}
-	xpath, err := conv.ToXPath(selector)
+	xpath, err := converter.ToXPath(selector)
 	if err != nil {
-		return nil, err
+		return nil, convertCSSError(err)
 	}
 	expr, err := parseXPath(xpath, c.limits)
 	if err != nil {
 		return nil, err
 	}
 	prefixes := findNamespacePrefixes(xpath)
-	nsMap := make(map[string]string, len(prefixes))
-	for _, prefix := range prefixes {
-		if root.Type != DocumentNode {
-			if uri, ok := root.LookupNamespaceURI(prefix); ok {
-				nsMap[prefix] = uri
-				continue
-			}
-		}
-		if uri, ok := c.discoverNamespace(prefix); ok {
-			nsMap[prefix] = uri
-		}
-	}
-	val, err := evalXPath(expr, c.document, root, nsMap, c.limits)
+	value, err := newXPEvalCtx(c.document).evaluate(expr, xpNodeRef{kind: refNode, node: root.Node}, c.namespacesForNode(root, prefixes))
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*Node, 0, len(val.nodes))
-	for _, xn := range val.nodes {
-		if xn.kind == xpKindDOM && xn.node != nil {
-			out = append(out, xn.node)
-		}
+	if value.kind != xpValNodeSet {
+		return nil, nil
+	}
+	var out []CrawlerNode
+	seen := map[CrawlerNode]bool{}
+	for _, ref := range value.nodes {
+		c.collect(ref, seen, &out)
 	}
 	return out, nil
 }
 
-func (c *Crawler) resolveNamespacesForNode(node *Node, prefixes []string) map[string]string {
-	nsMap := make(map[string]string, len(prefixes))
+// namespacesForNode is what the prefixes of an expression are bound to for a node: what the
+// document declares around it, else what was registered, else what the document declares anywhere
+// under the default prefix.
+func (c *Crawler) namespacesForNode(node CrawlerNode, prefixes []string) map[string]string {
+	resolved := map[string]string{}
+	// PHP resolves the namespace of an attribute node in the scope of the element owning it.
+	inDocument := !node.IsAttribute() && node.Node != nil && node.Node.Type == DocumentNode
 	for _, prefix := range prefixes {
-		if uri, ok := node.LookupNamespaceURI(prefix); ok {
-			nsMap[prefix] = uri
+		if !inDocument {
+			if uri, ok := node.Node.LookupNamespaceURI(prefix); ok {
+				resolved[prefix] = uri
+				continue
+			}
+		}
+		if uri, registered := c.namespaces[prefix]; registered {
+			resolved[prefix] = uri
 			continue
 		}
-		if uri, ok := c.discoverNamespace(prefix); ok {
-			nsMap[prefix] = uri
+		if uri, found := c.document.discoverNamespace(prefix, c.defaultNamespacePrefix); found {
+			resolved[prefix] = uri
 		}
 	}
-	return nsMap
+	return resolved
 }
 
-func (c *Crawler) discoverNamespace(prefix string) (string, bool) {
-	if uri, ok := c.namespaces[prefix]; ok {
-		return uri, uri != ""
-	}
-	if cached, ok := c.cachedNamespaces[prefix]; ok {
-		return cached.uri, cached.ok
-	}
+// cssConverter is the converter a CSS selector is read with: HTML mode, and the selector limits.
+func cssConverter(html bool, limits Limits) (*cssselector.Converter, error) {
+	return cssselector.NewConverter(cssselector.WithHTML(html), cssselector.WithLimits(limits.SelectorLimits))
+}
 
-	declName := "xmlns:" + prefix
-	if prefix == c.defaultNamespacePrefix {
-		declName = "xmlns"
+// convertCSSError makes an error of the cssselector package an *Error: the port's limit error,
+// or the error of the kind PHP's exception has.
+func convertCSSError(err error) error {
+	var limit *cssselector.LimitError
+	if errors.As(err, &limit) {
+		return limitExceeded(limit.Limit, limit.Max)
 	}
+	if errors.Is(err, cssselector.ErrExpression) {
+		return &Error{Kind: KindCssExpression, Message: err.Error(), cause: err}
+	}
+	return &Error{Kind: KindCssSyntax, Message: err.Error(), cause: err}
+}
 
-	// Mirror Symfony's Crawler::discoverNamespace: find the namespace declared by
-	// the last element in document order that has declName.
-	var found string
-	var hasFound bool
-	if c.document != nil && c.document.DocumentElement != nil {
-		node := c.document.DocumentElement
-		for node != nil {
-			if node.HasAttribute(declName) {
-				found = node.GetAttribute(declName)
-				hasFound = true
-			}
-			var next *Node
-			for cur := node.LastChild; cur != nil; cur = cur.PrevSibling {
-				if cur.Type == ElementNode {
-					next = cur
-					break
-				}
-			}
-			for !hasFound && next == nil && node != nil && node.Type == ElementNode {
-				for cur := node.PrevSibling; cur != nil; cur = cur.PrevSibling {
-					if cur.Type == ElementNode {
-						next = cur
-						break
-					}
-				}
-				node = node.Parent
-			}
-			node = next
+func (c *Crawler) collect(ref xpNodeRef, seen map[CrawlerNode]bool, out *[]CrawlerNode) {
+	node := CrawlerNode{Node: ref.node, Attr: -1}
+	switch ref.kind {
+	case refAttribute:
+		node.Attr = ref.index
+	case refNamespace:
+		// A crawler never lists a namespace node.
+		return
+	}
+	// The document node stands for the document element, and a document without one adds
+	// nothing.
+	if node.Node != nil && node.Node.Type == DocumentNode && !node.IsAttribute() {
+		if node.Node.OwnerDocument == nil || node.Node.OwnerDocument.DocumentElement == nil {
+			return
 		}
+		node = CrawlerNode{Node: node.Node.OwnerDocument.DocumentElement, Attr: -1}
 	}
-
-	res := cachedNS{uri: found, ok: hasFound && found != ""}
-	c.cachedNamespaces[prefix] = res
-	return res.uri, res.ok
+	if !seen[node] {
+		seen[node] = true
+		*out = append(*out, node)
+	}
 }
 
-func (c *Crawler) createSubCrawler(nodes []*Node) *Crawler {
-	sub := &Crawler{
-		defaultNamespacePrefix: c.defaultNamespacePrefix,
-		namespaces:             make(map[string]string, len(c.namespaces)),
-		cachedNamespaces:       c.cachedNamespaces,
-		uri:                    c.uri,
-		baseHref:               c.baseHref,
+func (c *Crawler) subCrawler(nodes []CrawlerNode) *Crawler {
+	listed := make(map[CrawlerNode]bool, len(nodes))
+	for _, node := range nodes {
+		listed[node] = true
+	}
+	namespaces := make(map[string]string, len(c.namespaces))
+	for prefix, uri := range c.namespaces {
+		namespaces[prefix] = uri
+	}
+	return &Crawler{
 		document:               c.document,
-		nodeIDs:                make(map[*Node]struct{}, len(nodes)),
+		nodes:                  nodes,
+		listed:                 listed,
+		uri:                    c.uri,
+		hasURI:                 c.hasURI,
+		baseHref:               c.baseHref,
+		hasBase:                c.hasBase,
 		isHTML:                 c.isHTML,
+		defaultNamespacePrefix: c.defaultNamespacePrefix,
+		namespaces:             namespaces,
 		limits:                 c.limits,
 	}
-	for k, v := range c.namespaces {
-		sub.namespaces[k] = v
-	}
-	_ = sub.AddNodes(nodes)
-	return sub
 }
 
-func rootNodeOf(n *Node) *Node {
-	for n != nil && n.Parent != nil {
-		n = n.Parent
-	}
-	return n
-}
-
-var (
-	xpathQuotedRe       = regexp.MustCompile(`"[^"]*"|'[^']*'`)
-	xpathPrefixRe       = regexp.MustCompile(`(?i)([a-z_\x80-\xff][a-z_0-9\-\.\x80-\xff]*):[^"/:]`)
-	relativizeBadAxisRe = regexp.MustCompile(`^(ancestor|ancestor-or-self|attribute|following|following-sibling|namespace|parent|preceding|preceding-sibling)::`)
-)
-
-func findNamespacePrefixes(xpath string) []string {
-	stripped := xpathQuotedRe.ReplaceAllString(xpath, `""`)
-	matches := xpathPrefixRe.FindAllStringSubmatch(stripped, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(matches))
-	var out []string
-	for _, m := range matches {
-		p := m[1]
-		if _, ok := seen[p]; !ok {
-			seen[p] = struct{}{}
-			out = append(out, p)
+func containsCrawlerNode(nodes []CrawlerNode, node CrawlerNode) bool {
+	for _, candidate := range nodes {
+		if candidate == node {
+			return true
 		}
 	}
-	return out
-}
-
-// relativizeXPath mirrors Symfony's Crawler::relativize().
-func relativizeXPath(xpath string) string {
-	const nonMatching = `a[name() = "b"]`
-	var expressions []string
-	n := len(xpath)
-	openedBrackets := 0
-	startPos := skipLeadingPHPWS(xpath, 0)
-
-	for i := startPos; i <= n; i++ {
-		for i < n && xpath[i] != '"' && xpath[i] != '\'' && xpath[i] != '[' && xpath[i] != ']' && xpath[i] != '|' {
-			i++
-		}
-		if i < n {
-			switch xpath[i] {
-			case '"', '\'':
-				closeIdx := strings.IndexByte(xpath[i+1:], xpath[i])
-				if closeIdx < 0 {
-					return xpath
-				}
-				i = i + 1 + closeIdx
-				continue
-			case '[':
-				openedBrackets++
-				continue
-			case ']':
-				openedBrackets--
-				continue
-			}
-		}
-		if openedBrackets != 0 {
-			continue
-		}
-
-		parenthesis := ""
-		if startPos < n && xpath[startPos] == '(' {
-			j := startPos + 1
-			for j < n && (xpath[j] == '(' || isPHPWS(xpath[j])) {
-				j++
-			}
-			parenthesis = xpath[startPos:j]
-			startPos = j
-		}
-
-		expr := strings.TrimRight(xpath[startPos:i], " \t\n\r\x00\x0b")
-		if strings.HasPrefix(expr, "self::*/") {
-			expr = "./" + expr[8:]
-		}
-
-		switch {
-		case expr == "":
-			expr = nonMatching
-		case strings.HasPrefix(expr, "//"):
-			expr = "descendant-or-self::" + expr[2:]
-		case strings.HasPrefix(expr, ".//"):
-			expr = "descendant-or-self::" + expr[3:]
-		case strings.HasPrefix(expr, "./"):
-			expr = "self::" + expr[2:]
-		case strings.HasPrefix(expr, "child::"):
-			expr = "self::" + expr[7:]
-		case expr[0] == '/' || expr[0] == '.' || strings.HasPrefix(expr, "self::"):
-			expr = nonMatching
-		case strings.HasPrefix(expr, "descendant::"):
-			expr = "descendant-or-self::" + expr[12:]
-		case relativizeBadAxisRe.MatchString(expr):
-			expr = nonMatching
-		case !strings.HasPrefix(expr, "descendant-or-self::"):
-			expr = "self::" + expr
-		}
-
-		expressions = append(expressions, parenthesis+expr)
-
-		if i == n {
-			return strings.Join(expressions, " | ")
-		}
-
-		i = skipLeadingPHPWS(xpath, i+1) - 1
-		startPos = i + 1
-	}
-
-	return xpath
-}
-
-func isPHPWS(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0 || b == '\x0b'
-}
-
-func skipLeadingPHPWS(s string, from int) int {
-	for from < len(s) && isPHPWS(s[from]) {
-		from++
-	}
-	return from
-}
-
-// normalizeHTMLWhitespace mirrors Symfony's Crawler::normalizeWhitespace() and
-// ChoiceFormField::normalizeWhitespace(): collapses sequences of HTML5 ASCII
-// whitespace ([ \n\r\t\f]) to a single space and trims ends, leaving non-ASCII
-// whitespace (such as U+00A0) untouched.
-func normalizeHTMLWhitespace(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	inSpace := true
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f' {
-			if !inSpace {
-				b.WriteByte(' ')
-				inSpace = true
-			}
-		} else {
-			b.WriteByte(c)
-			inSpace = false
-		}
-	}
-	return strings.TrimSuffix(b.String(), " ")
+	return false
 }

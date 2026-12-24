@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	domcrawler "github.com/bowerbird-si/laravel-go-dom-crawler"
+	"github.com/bowerbird-si/laravel-go-dom-crawler/cssselector"
 )
 
 func TestCoreIsFrameworkFree(t *testing.T) {
@@ -39,158 +40,159 @@ func TestCoreIsFrameworkFree(t *testing.T) {
 	}
 }
 
-func TestXMLNoXXEOrDTDExpansion(t *testing.T) {
-	xxe := `<?xml version="1.0" encoding="UTF-8"?>
+func TestXMLRejectsDoctypeAndExternalEntities(t *testing.T) {
+	_, err := domcrawler.NewFromXML(`<?xml version="1.0"?>
 <!DOCTYPE foo [
   <!ENTITY xxe SYSTEM "file:///etc/passwd">
 ]>
-<root><item>&xxe;</item></root>`
+<root>&xxe;</root>`)
+	requireKind(t, err, domcrawler.KindXmlParse)
+}
 
-	c, err := domcrawler.NewFromXML(xxe)
-	if err != nil {
-		t.Fatalf("unexpected error on XXE payload: %v", err)
-	}
-	// Unknown custom entity causes strict XML parse to refuse/clear without loading any external file.
-	if c.Count() > 0 {
-		txt, _ := c.Text()
-		if strings.Contains(txt, "root:") {
-			t.Fatalf("XXE entity was expanded: %q", txt)
-		}
-	}
-
-	// Billion laughs entity expansion bomb must never expand.
-	laughs := `<?xml version="1.0"?>
+func TestXMLRejectsBillionLaughsDTD(t *testing.T) {
+	_, err := domcrawler.NewFromXML(`<?xml version="1.0"?>
 <!DOCTYPE lolz [
   <!ENTITY lol "lol">
   <!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
-  <!ENTITY lol3 "&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;">
 ]>
-<lolz>&lol3;</lolz>`
+<root>&lol2;</root>`)
+	requireKind(t, err, domcrawler.KindXmlParse)
+}
 
-	c2, err := domcrawler.NewFromXML(laughs)
+func TestHTMLEnforcesMaxDocumentBytes(t *testing.T) {
+	limits := domcrawler.DefaultLimits()
+	limits.MaxDocumentBytes = 64
+	crawler, err := domcrawler.New(domcrawler.WithLimits(limits))
 	if err != nil {
-		t.Fatalf("unexpected error on billion laughs payload: %v", err)
+		t.Fatal(err)
 	}
-	if c2.Count() > 0 {
-		txt, _ := c2.Text()
-		if len(txt) > 32 {
-			t.Fatalf("entity expansion occurred: len=%d", len(txt))
+	err = crawler.AddHTMLContent("<html><body>"+strings.Repeat("a", 200)+"</body></html>", "UTF-8")
+	requireLimit(t, err, "max_document_bytes", 64)
+}
+
+func TestHTMLEnforcesMaxNodes(t *testing.T) {
+	limits := domcrawler.DefaultLimits()
+	limits.MaxNodes = 20
+	crawler, err := domcrawler.New(domcrawler.WithLimits(limits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = crawler.AddHTMLContent("<html><body>"+strings.Repeat("<span>x</span>", 50)+"</body></html>", "UTF-8")
+	requireLimit(t, err, "max_nodes", 20)
+}
+
+func TestHTMLEnforcesMaxNestingDepth(t *testing.T) {
+	limits := domcrawler.DefaultLimits()
+	limits.MaxNestingDepth = 16
+	_, err := domcrawler.NewFromHTML("<html><body>"+strings.Repeat("<div>", 40)+"leaf"+strings.Repeat("</div>", 40)+"</body></html>", domcrawler.WithLimits(limits))
+	requireLimit(t, err, "max_nesting_depth", 16)
+}
+
+// The HTML parser keeps at most 512 elements open: a document nested deeper is over the nesting
+// limit, as one nested over `MaxNestingDepth` is, and the error is the port's.
+func TestHTMLReportsTheParsersDepthBoundAsTheNestingLimit(t *testing.T) {
+	deep := strings.Repeat("<div>", 600) + "leaf" + strings.Repeat("</div>", 600)
+	_, err := domcrawler.NewFromHTML(deep)
+	requireLimit(t, err, "max_nesting_depth", 256)
+	limits := domcrawler.DefaultLimits()
+	limits.MaxNestingDepth = 1000
+	_, err = domcrawler.NewFromHTML(deep, domcrawler.WithLimits(limits))
+	requireLimit(t, err, "max_nesting_depth", 512)
+}
+
+func TestXMLEnforcesMaxNestingDepth(t *testing.T) {
+	limits := domcrawler.DefaultLimits()
+	limits.MaxNestingDepth = 10
+	_, err := domcrawler.NewFromXML(`<?xml version="1.0"?>`+strings.Repeat("<a>", 25)+"x"+strings.Repeat("</a>", 25), domcrawler.WithLimits(limits))
+	requireLimit(t, err, "max_nesting_depth", 10)
+}
+
+func TestCSSSelectorEnforcesPartsAndNestingLimits(t *testing.T) {
+	converter, err := cssselector.NewConverter(cssselector.WithHTML(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// More than 512 parts is Symfony's `SyntaxErrorException`.
+	for name, selector := range map[string]string{
+		"many classes": "div" + strings.Repeat(".a", 520),
+		"deep :is()":   strings.Repeat(":is(", 18) + "p" + strings.Repeat(")", 18),
+		"deep :has()":  strings.Repeat(":has(", 18) + "p" + strings.Repeat(")", 18),
+	} {
+		if _, err := converter.ToXPath(selector); !errors.Is(err, cssselector.ErrSyntax) {
+			t.Errorf("%s: err = %v, want ErrSyntax", name, err)
 		}
 	}
+}
 
-	// Valid XML with external DOCTYPE but no custom entities still parses safely without fetching DTD.
-	withDoctype := `<?xml version="1.0"?>
-<!DOCTYPE note SYSTEM "http://127.0.0.1:1/never-fetch.dtd">
-<note><to>Alice</to></note>`
-	c3, err := domcrawler.NewFromXML(withDoctype)
-	if err != nil {
-		t.Fatalf("NewFromXML with DOCTYPE: %v", err)
-	}
-	sub, err := c3.Filter("to")
+func TestXPathEnforcesStepBudget(t *testing.T) {
+	limits := domcrawler.DefaultLimits()
+	limits.MaxXPathSteps = 5
+	crawler, err := domcrawler.NewFromHTML("<html><body><div><p>1</p><p>2</p><p>3</p><p>4</p><p>5</p></div></body></html>", domcrawler.WithLimits(limits))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := sub.Text()
-	if err != nil || got != "Alice" {
-		t.Fatalf("got (%q, %v), want (Alice, nil)", got, err)
-	}
+	_, err = crawler.FilterXPath("//p")
+	requireLimit(t, err, "max_xpath_steps", 5)
 }
 
-func TestDocumentSizeDepthAndNodeLimits(t *testing.T) {
-	small := domcrawler.DefaultLimits()
-	small.MaxDocumentBytes = 64
-	if _, err := domcrawler.NewFromHTML(strings.Repeat("a", 100), domcrawler.WithLimits(small)); !errors.Is(err, domcrawler.ErrLimitExceeded) {
-		t.Errorf("oversized HTML err = %v, want ErrLimitExceeded", err)
-	}
-	if _, err := domcrawler.NewFromXML("<r>"+strings.Repeat("a", 100)+"</r>", domcrawler.WithLimits(small)); !errors.Is(err, domcrawler.ErrLimitExceeded) {
-		t.Errorf("oversized XML err = %v, want ErrLimitExceeded", err)
-	}
-
-	shallow := domcrawler.DefaultLimits()
-	shallow.MaxNestingDepth = 10
-	deepHTML := strings.Repeat("<div>", 20) + "x" + strings.Repeat("</div>", 20)
-	if _, err := domcrawler.NewFromHTML(deepHTML, domcrawler.WithLimits(shallow)); !errors.Is(err, domcrawler.ErrLimitExceeded) {
-		t.Errorf("deep HTML err = %v, want ErrLimitExceeded", err)
-	}
-	deepXML := strings.Repeat("<a>", 20) + "x" + strings.Repeat("</a>", 20)
-	if _, err := domcrawler.NewFromXML(deepXML, domcrawler.WithLimits(shallow)); !errors.Is(err, domcrawler.ErrLimitExceeded) {
-		t.Errorf("deep XML err = %v, want ErrLimitExceeded", err)
-	}
-
-	fewNodes := domcrawler.DefaultLimits()
-	fewNodes.MaxNodes = 15
-	manyHTML := "<html><body>" + strings.Repeat("<p>x</p>", 30) + "</body></html>"
-	if _, err := domcrawler.NewFromHTML(manyHTML, domcrawler.WithLimits(fewNodes)); !errors.Is(err, domcrawler.ErrLimitExceeded) {
-		t.Errorf("many HTML nodes err = %v, want ErrLimitExceeded", err)
-	}
-	manyXML := "<root>" + strings.Repeat("<item/>", 30) + "</root>"
-	if _, err := domcrawler.NewFromXML(manyXML, domcrawler.WithLimits(fewNodes)); !errors.Is(err, domcrawler.ErrLimitExceeded) {
-		t.Errorf("many XML nodes err = %v, want ErrLimitExceeded", err)
-	}
-}
-
-func TestXPathLimits(t *testing.T) {
-	tight := domcrawler.DefaultLimits()
-	tight.MaxXPathBytes = 64
-	tight.MaxXPathDepth = 6
-	tight.MaxXPathSteps = 20
-
-	c, err := domcrawler.NewFromHTML("<html><body><p>1</p><p>2</p><p>3</p><p>4</p><p>5</p></body></html>", domcrawler.WithLimits(tight))
+func TestXPathEnforcesBytesAndDepth(t *testing.T) {
+	limits := domcrawler.DefaultLimits()
+	limits.MaxXPathBytes = 64
+	limits.MaxXPathDepth = 6
+	crawler, err := domcrawler.NewFromHTML("<html><body><p>1</p><p>2</p><p>3</p><p>4</p><p>5</p></body></html>", domcrawler.WithLimits(limits))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Evaluate(strings.Repeat(" ", 70) + "//p"); !errors.Is(err, domcrawler.ErrLimitExceeded) {
-		t.Errorf("oversized XPath err = %v, want ErrLimitExceeded", err)
-	}
-	if _, err := c.Evaluate("(((((((((1)))))))))"); !errors.Is(err, domcrawler.ErrLimitExceeded) {
-		t.Errorf("deep XPath err = %v, want ErrLimitExceeded", err)
-	}
-	if _, err := c.Evaluate("//*//*//*"); !errors.Is(err, domcrawler.ErrLimitExceeded) {
-		t.Errorf("step budget XPath err = %v, want ErrLimitExceeded", err)
-	}
+	_, err = crawler.Evaluate(strings.Repeat(" ", 70) + "//p")
+	requireLimit(t, err, "max_xpath_bytes", 64)
+	_, err = crawler.Evaluate("(((((((((1)))))))))")
+	requireLimit(t, err, "max_xpath_depth", 6)
 }
 
 func TestAddNodesDeduplicationAndCrossDocumentRejection(t *testing.T) {
-	c1, err := domcrawler.NewFromHTML("<html><body><p id='a'>One</p></body></html>")
+	first, err := domcrawler.NewFromHTML("<html><body><p>A</p><p>B</p></body></html>")
 	if err != nil {
 		t.Fatal(err)
 	}
-	c2, err := domcrawler.NewFromHTML("<html><body><p id='b'>Two</p></body></html>")
+	second, err := domcrawler.NewFromHTML("<html><body><p>C</p></body></html>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paragraphs, err := first.Filter("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstP, secondP := paragraphs.Node(0), paragraphs.Node(1)
+	otherP, err := second.Filter("p")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	p1, err := c1.Filter("#a")
+	manual, err := domcrawler.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	p2, err := c2.Filter("#b")
-	if err != nil {
+	if err := manual.AddNode(firstP); err != nil {
 		t.Fatal(err)
 	}
-
-	sub, err := domcrawler.New()
-	if err != nil {
+	// The same node twice is one node.
+	if err := manual.AddNode(firstP); err != nil {
 		t.Fatal(err)
 	}
-	if err := sub.AddNode(p1.Node(0)); err != nil {
+	if err := manual.AddNodes([]*domcrawler.Node{firstP, secondP}); err != nil {
 		t.Fatal(err)
 	}
-	// Duplicate node is ignored.
-	if err := sub.AddNode(p1.Node(0)); err != nil {
-		t.Fatal(err)
+	if manual.Count() != 2 {
+		t.Fatalf("Count = %d, want 2", manual.Count())
 	}
-	if sub.Count() != 1 {
-		t.Fatalf("Count after duplicate = %d, want 1", sub.Count())
-	}
-	// Node from a second document is rejected.
-	if err := sub.AddNode(p2.Node(0)); !errors.Is(err, domcrawler.ErrMultipleDocuments) {
+	// A node of another document is refused.
+	if err := manual.AddNode(otherP.Node(0)); !errors.Is(err, domcrawler.ErrMultipleDocuments) {
 		t.Fatalf("cross-document AddNode err = %v, want ErrMultipleDocuments", err)
 	}
 }
 
 func TestCharsetMetaDetectionAndISO88591(t *testing.T) {
-	// ISO-8859-1 encoded "café" (0xE9) with meta charset declaration.
+	// ISO-8859-1 encoded "café" (0xE9) with a meta charset declaration.
 	raw := "<html><head><meta charset=\"ISO-8859-1\"></head><body><p>caf\xe9</p></body></html>"
 	c, err := domcrawler.NewFromContent(raw, "text/html")
 	if err != nil {
@@ -223,29 +225,30 @@ func TestFileFormFieldUploadAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	btn, err := c.SelectButton("Go")
+	button, err := c.SelectButton("Go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	form, err := btn.Form(nil)
+	form, err := button.Form(nil)
 	if err != nil {
+		t.Fatal(err)
+	}
+	field, err := form.File("avatar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := field.Upload(srcPath); err != nil {
 		t.Fatal(err)
 	}
 
-	rawField, err := form.Get("avatar")
-	if err != nil {
-		t.Fatal(err)
+	upload, ok := field.FileValue()
+	if !ok {
+		t.Fatalf("value = %#v, want an uploaded file", field.Value())
 	}
-	ff := rawField.(*domcrawler.FileFormField)
-	if err := ff.Upload(srcPath); err != nil {
-		t.Fatal(err)
-	}
-
-	upload := ff.FileValue()
 	if upload.Error != domcrawler.UploadErrOK {
 		t.Fatalf("Error = %d, want UploadErrOK", upload.Error)
 	}
-	if upload.Name != "sample.txt" || upload.Size != 13 {
+	if upload.Name != "sample.txt" || upload.Size != 13 || !strings.HasSuffix(upload.TmpName, ".txt") {
 		t.Fatalf("unexpected upload metadata: %+v", upload)
 	}
 	info, err := os.Stat(upload.TmpName)
@@ -261,5 +264,32 @@ func TestFileFormFieldUploadAndCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(upload.TmpName); !os.IsNotExist(err) {
 		t.Errorf("temp file still exists after Cleanup: %v", err)
+	}
+
+	// A path that is not a readable file leaves `UPLOAD_ERR_NO_FILE`, as in PHP.
+	if err := field.Upload(filepath.Join(dir, "missing.txt")); err != nil {
+		t.Fatal(err)
+	}
+	upload, ok = field.FileValue()
+	if !ok || upload.Error != domcrawler.UploadErrNoFile || upload.Name != "" || upload.Size != 0 {
+		t.Fatalf("after a missing path: %#v, want UPLOAD_ERR_NO_FILE", field.Value())
+	}
+}
+
+// requireKind fails unless err is one of the port's errors of the kind.
+func requireKind(t *testing.T, err error, kind domcrawler.ErrorKind) {
+	t.Helper()
+	var portErr *domcrawler.Error
+	if !errors.As(err, &portErr) || portErr.Kind != kind {
+		t.Fatalf("err = %v, want an error of kind %d", err, kind)
+	}
+}
+
+// requireLimit fails unless err is the limit error of the named limit.
+func requireLimit(t *testing.T, err error, limit string, max int) {
+	t.Helper()
+	var portErr *domcrawler.Error
+	if !errors.As(err, &portErr) || portErr.Kind != domcrawler.KindLimitExceeded || portErr.Limit != limit || portErr.Max != max {
+		t.Fatalf("err = %v, want the limit %s (max %d)", err, limit, max)
 	}
 }

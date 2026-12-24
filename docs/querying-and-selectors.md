@@ -7,8 +7,8 @@ Load HTML5 or XML documents, compile CSS3 selectors to XPath 1.0, evaluate XPath
 Choose the constructor that matches your input:
 
 - `domcrawler.NewFromHTML(html, opts...)` parses HTML5, resolves `<base href>` against `WithURI` / `WithBaseHref`, and sets HTML mode for CSS selectors.
-- `domcrawler.NewFromXML(xml, opts...)` parses XML safely (no DTD loading or external entity expansion) and sets XML mode (case-sensitive element and attribute names).
-- `domcrawler.NewFromContent(content, contentType, opts...)` sniffs `<?xml` or `contentType`, detects `<meta charset=...>` or UTF-8/ISO-8859-1 fallback, and ignores non-HTML/XML content types.
+- `domcrawler.NewFromXML(xml, opts...)` parses XML, refusing a DTD and an external entity, and sets XML mode (case-sensitive element and attribute names).
+- `domcrawler.NewFromContent(content, contentType, opts...)` takes HTML or XML by the content type, or by whether the content starts with `<?xml`, reads the charset as PHP does (a byte order mark, a `<meta charset>`, then whether the text is UTF-8 or ISO-8859-1), and ignores a content type that is neither.
 - `domcrawler.New(opts...)` starts an empty crawler that you populate with `AddContent`, `AddHTMLContent`, `AddXMLContent`, `AddDocument`, `AddNode`, or `AddNodes`.
 
 Attaching nodes from two different documents to the same crawler returns `domcrawler.ErrMultipleDocuments`. Duplicate nodes are ignored.
@@ -42,7 +42,7 @@ Use `cssselector.NewXMLConverter()` for case-sensitive XML translation. `Convert
 
 ### XML namespaces
 
-When an XML document declares only a default `xmlns="..."` and no `xmlns:prefix`, `AddXMLContent` strips the default namespace so queries like `Filter("item")` work without prefixes. When multiple namespaces are present:
+When an XML document declares only a default `xmlns="..."` and no `xmlns:prefix`, `AddXMLContent` renames that declaration away, as Symfony does, so queries like `Filter("item")` work without prefixes. Otherwise:
 
 - Default-namespace elements are queried with the default prefix (`default` by default, changeable via `SetDefaultNamespacePrefix("atom")`).
 - Prefixes declared in the document are discovered automatically.
@@ -57,7 +57,7 @@ When an XML document declares only a default `xmlns="..."` and no `xmlns:prefix`
 | Callbacks | `Each(fn)`, `Reduce(fn)` | Returns empty slice / crawler |
 | Tree navigation | `Children(sel...)`, `Siblings()`, `NextAll()`, `PreviousAll()`, `Ancestors()`, `Closest(sel)` | Returns `ErrEmptyNodeList` (`Closest` returns `nil, nil` if no ancestor matches) |
 | Matching | `Matches(selector)` | Returns `false, nil` |
-| Text | `Text()`, `TextRaw()`, `TextOr(def, norm...)`, `InnerText(norm...)` | `Text`/`TextRaw`/`InnerText` return `ErrEmptyNodeList`; `TextOr` returns `def` |
+| Text | `Text()`, `Text(false)`, `TextOr(def, norm...)`, `InnerText(norm...)` | `Text` and `InnerText` return `ErrEmptyNodeList`; `TextOr` returns `def` |
 | Markup | `HTML()`, `HTMLOr(def)`, `OuterHTML()` | `HTML`/`OuterHTML` return `ErrEmptyNodeList`; `HTMLOr` returns `def` |
 | Attributes | `Attr(name)`, `AttrOr(name, def)`, `NodeName()` | `Attr`/`NodeName` return `ErrEmptyNodeList`; `AttrOr` returns `def` |
 | Bulk extract | `Extract(attrs)` (`_text`, `_name`, or attribute names), `ExtractOne(attr)` | Returns empty slice |

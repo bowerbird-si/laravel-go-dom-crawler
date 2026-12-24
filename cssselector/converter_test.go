@@ -183,6 +183,14 @@ func TestTranslatorParityCases(t *testing.T) {
 		{"h1 #foo", "h1/descendant-or-self::*/*[@id = 'foo']"},
 		{"h1 [class*=foo]", "h1/descendant-or-self::*/*[@class and contains(@class, 'foo')]"},
 		{"div>.foo", "div/*[@class and contains(concat(' ', normalize-space(@class), ' '), ' foo ')]"},
+		// A series that leaves its second number out has a 0 there, and a 0 that stands alone
+		// makes a position, not an endless range.
+		{":nth-child(2n0)", "*/*[position() >= 0 and (position()) mod 2 = 0]"},
+		{"input:nth-child(n+0):nth-child(odd/*c*/)", "*/*[((name() = 'input') and (position() >= 0)) and (position() - 1 >= 0 and (position() - 1) mod 2 = 0)]"},
+		{"div/* c */ form:nth-child(0)", "div/descendant-or-self::*/*[(name() = 'form') and (position() = 0)]"},
+		{`Form[ a ]:nth-child(0n+5)/* c */ /* d */ a\ b.y`, "*/*[((@a) and (name() = 'form')) and (position() = 5)]/descendant-or-self::*/*[(name() = 'a b') and (@class and contains(concat(' ', normalize-space(@class), ' '), ' y '))]"},
+		// Only a `:scope` on nothing else has to stand at the start.
+		{"*|SPAN:scope>table#x:first-child", "span[1]/*[((@id = 'x') and (name() = 'table')) and (position() = 1)]"},
 	}
 
 	for _, tc := range cases {
@@ -235,18 +243,18 @@ func TestConverterErrorsAndLimits(t *testing.T) {
 		}
 	}
 
-	// Nesting limits
+	// Symfony's parser counts parts and nesting itself, and throws `SyntaxErrorException`.
 	deepIs := strings.Repeat(":is(", 17) + "a" + strings.Repeat(")", 17)
-	if _, err := conv.ToXPath(deepIs); !errors.Is(err, cssselector.ErrLimitExceeded) {
-		t.Errorf("deep :is() err = %v, want ErrLimitExceeded", err)
+	if _, err := conv.ToXPath(deepIs); !errors.Is(err, cssselector.ErrSyntax) {
+		t.Errorf("deep :is() err = %v, want ErrSyntax", err)
 	}
 	deepHas := strings.Repeat("div:has(", 17) + "a" + strings.Repeat(")", 17)
-	if _, err := conv.ToXPath(deepHas); !errors.Is(err, cssselector.ErrLimitExceeded) {
-		t.Errorf("deep :has() err = %v, want ErrLimitExceeded", err)
+	if _, err := conv.ToXPath(deepHas); !errors.Is(err, cssselector.ErrSyntax) {
+		t.Errorf("deep :has() err = %v, want ErrSyntax", err)
 	}
 	manyParts := "a" + strings.Repeat(".c", 513)
-	if _, err := conv.ToXPath(manyParts); !errors.Is(err, cssselector.ErrLimitExceeded) {
-		t.Errorf("many parts err = %v, want ErrLimitExceeded", err)
+	if _, err := conv.ToXPath(manyParts); !errors.Is(err, cssselector.ErrSyntax) {
+		t.Errorf("many parts err = %v, want ErrSyntax", err)
 	}
 	huge := strings.Repeat("a", 70000)
 	if _, err := conv.ToXPath(huge); !errors.Is(err, cssselector.ErrLimitExceeded) {

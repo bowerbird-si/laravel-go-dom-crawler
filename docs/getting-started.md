@@ -5,7 +5,7 @@ Install `laravel-go-dom-crawler`, parse an HTML document, query elements with CS
 ## Prerequisites
 
 - Go 1.27 or newer.
-- Optional: a Laravel for Go (`go.laravel.com` v0.3.0) application if you use the `laraveldomcrawler` adapter package. The root `domcrawler` package and `cssselector` subpackage have no framework dependency.
+- Optional: a Laravel for Go (`go.laravel.com` v0.5.0) application if you use the `laraveldomcrawler` adapter package. The root `domcrawler` package and `cssselector` subpackage have no framework dependency.
 
 ## Install
 

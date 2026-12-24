@@ -7,7 +7,7 @@ import "fmt"
 // a negative value disables caching.
 type Limits struct {
 	// MaxSelectorBytes bounds the byte length of an input CSS selector string.
-	// Default: 65536 (64 KiB).
+	// Default: 16384 (16 KiB).
 	MaxSelectorBytes int
 	// MaxParts bounds the number of simple selectors and combinators per selector
 	// in a selector list, matching Symfony's Parser::MAX_PARTS (512).
@@ -26,7 +26,7 @@ type Limits struct {
 // DefaultLimits returns the default selector complexity and cache limits.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxSelectorBytes:   64 << 10,
+		MaxSelectorBytes:   16 << 10,
 		MaxParts:           512,
 		MaxNestingDepth:    16,
 		MaxHasNestingDepth: 16,

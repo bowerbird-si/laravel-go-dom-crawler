@@ -12,13 +12,17 @@ url = "https://github.com/symfony/dom-crawler"
 [fixtures]
 # The fixtures come from their owner, the Rust port of symfony/dom-crawler.
 # `scripts/kit parity sync` copies them into `path`; ability ids are shared.
-count = 234
-source = "github.com/bowerbird-si/laravel-rust-dom-crawler@434f3911a60954a4450ab90e1791a3c8caeb2ebc:conformance/fixtures"
+count = 331
+source = "github.com/bowerbird-si/laravel-rust-dom-crawler@5bb1794ae0a09bfad0d00bdaf047438fb70fced6:conformance/fixtures"
 path = "testdata/conformance"
 
 [parity]
 level = "full"
-verified = 2026-12-15
+verified = 2026-12-24
+
+# ---------------------------------------------------------------------------
+# CSS3 selector to XPath compilation (symfony/css-selector v8.2.1)
+# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # CSS3 selector to XPath compilation (symfony/css-selector v8.2.1)
@@ -30,12 +34,9 @@ upstream = "CssSelectorConverter::toXPath($cssExpr, $prefix = 'descendant-or-sel
 status = "covered"
 core = true
 tests = [
-  "cssselector/converter_test.go::TestConverterToXPathWithPrefix",
-  "cssselector/converter_test.go::TestConverterLRUCacheAndConcurrency",
-  "conformance_test.go::TestConformanceCSSSelector/css-element-custom-prefix",
+  "conformance_test.go::TestConformanceCSSSelector",
   "testdata/conformance/css_selector.json#css-element-custom-prefix",
-  "testdata/conformance/css_selector.json#css-element-uppercase-html",
-  "testdata/conformance/css_selector.json#css-element-uppercase-xml",
+  "testdata/conformance/css_selector.json#css-empty-string",
 ]
 
 [[ability]]
@@ -44,12 +45,8 @@ upstream = "CSS type, universal, class, ID, selector lists, namespaces, and esca
 status = "covered"
 core = true
 tests = [
-  "cssselector/converter_test.go::TestTranslatorParityCases",
-  "conformance_test.go::TestConformanceCSSSelector/css-selector-list",
-  "testdata/conformance/css_selector.json#css-universal",
-  "testdata/conformance/css_selector.json#css-empty-string",
-  "testdata/conformance/css_selector.json#css-multi-class",
-  "testdata/conformance/css_selector.json#css-namespace-prefix",
+  "conformance_test.go::TestConformanceCSSSelector",
+  "testdata/conformance/css_selector.json#css-selector-list",
   "testdata/conformance/css_selector.json#css-escape-unicode",
 ]
 
@@ -59,12 +56,8 @@ upstream = "CSS combinators: descendant (' '), child ('>'), direct adjacent ('+'
 status = "covered"
 core = true
 tests = [
-  "cssselector/converter_test.go::TestTranslatorParityCases",
-  "conformance_test.go::TestConformanceCSSSelector/css-combinator-chain",
-  "testdata/conformance/css_selector.json#css-combinator-descendant",
-  "testdata/conformance/css_selector.json#css-combinator-child",
-  "testdata/conformance/css_selector.json#css-combinator-adjacent",
-  "testdata/conformance/css_selector.json#css-combinator-general-sibling",
+  "conformance_test.go::TestConformanceCSSSelector",
+  "testdata/conformance/css_selector.json#css-combinator-chain",
   "testdata/conformance/css_selector.json#css-combinator-adjacent-nth-child",
 ]
 
@@ -74,15 +67,9 @@ upstream = "CSS attribute matchers: [attr], =, ~=, |=, ^=, $=, *=, !=, and names
 status = "covered"
 core = true
 tests = [
-  "cssselector/converter_test.go::TestTranslatorParityCases",
-  "conformance_test.go::TestConformanceCSSSelector/css-attr-namespace",
-  "testdata/conformance/css_selector.json#css-attr-exists",
+  "conformance_test.go::TestConformanceCSSSelector",
   "testdata/conformance/css_selector.json#css-attr-includes",
-  "testdata/conformance/css_selector.json#css-attr-dashmatch",
-  "testdata/conformance/css_selector.json#css-attr-prefix",
   "testdata/conformance/css_selector.json#css-attr-suffix",
-  "testdata/conformance/css_selector.json#css-attr-substring",
-  "testdata/conformance/css_selector.json#css-attr-different",
 ]
 
 [[ability]]
@@ -91,13 +78,9 @@ upstream = "Structural pseudo-classes: :root, :scope, :first-child, :last-child,
 status = "covered"
 core = true
 tests = [
-  "cssselector/converter_test.go::TestTranslatorParityCases",
-  "conformance_test.go::TestConformanceCSSSelector/css-pseudo-first-child",
-  "testdata/conformance/css_selector.json#css-pseudo-root",
-  "testdata/conformance/css_selector.json#css-pseudo-scope",
-  "testdata/conformance/css_selector.json#css-pseudo-last-child",
+  "conformance_test.go::TestConformanceCSSSelector",
+  "testdata/conformance/css_selector.json#css-pseudo-first-child",
   "testdata/conformance/css_selector.json#css-pseudo-only-of-type",
-  "testdata/conformance/css_selector.json#css-pseudo-empty",
 ]
 
 [[ability]]
@@ -106,13 +89,9 @@ upstream = "HTML pseudo-classes: :checked, :link, :disabled, :enabled, :selected
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCSSSelector/css-html-checked",
+  "conformance_test.go::TestConformanceCSSSelector",
   "testdata/conformance/css_selector.json#css-html-checked",
-  "testdata/conformance/css_selector.json#css-html-link",
   "testdata/conformance/css_selector.json#css-html-disabled",
-  "testdata/conformance/css_selector.json#css-html-enabled",
-  "testdata/conformance/css_selector.json#css-html-selected",
-  "testdata/conformance/css_selector.json#css-html-hover",
 ]
 
 [[ability]]
@@ -121,14 +100,9 @@ upstream = "Functional pseudo-classes: :nth-child(), :nth-last-child(), :nth-of-
 status = "covered"
 core = true
 tests = [
-  "cssselector/converter_test.go::TestTranslatorParityCases",
-  "conformance_test.go::TestConformanceCSSSelector/css-fn-nth-child-2n-plus-1",
-  "testdata/conformance/css_selector.json#css-fn-nth-child-odd",
-  "testdata/conformance/css_selector.json#css-fn-nth-last-child-2n",
-  "testdata/conformance/css_selector.json#css-fn-nth-of-type",
-  "testdata/conformance/css_selector.json#css-fn-contains",
+  "conformance_test.go::TestConformanceCSSSelector",
+  "testdata/conformance/css_selector.json#css-fn-nth-child-3n-minus-1",
   "testdata/conformance/css_selector.json#css-fn-lang-html",
-  "testdata/conformance/css_selector.json#css-fn-lang-xml",
 ]
 
 [[ability]]
@@ -137,13 +111,9 @@ upstream = "Selector list pseudo-classes: :not(), :is(), :where(), :has() (inclu
 status = "covered"
 core = true
 tests = [
-  "cssselector/converter_test.go::TestTranslatorParityCases",
-  "conformance_test.go::TestConformanceCSSSelector/css-has-list",
-  "testdata/conformance/css_selector.json#css-not-class",
+  "conformance_test.go::TestConformanceCSSSelector",
   "testdata/conformance/css_selector.json#css-is-combinators",
-  "testdata/conformance/css_selector.json#css-where-simple",
-  "testdata/conformance/css_selector.json#css-has-descendant",
-  "testdata/conformance/css_selector.json#css-has-scope",
+  "testdata/conformance/css_selector.json#css-has-list",
 ]
 
 [[ability]]
@@ -152,13 +122,13 @@ upstream = "SyntaxErrorException and ExpressionErrorException for invalid or uns
 status = "covered"
 core = true
 tests = [
-  "cssselector/converter_test.go::TestConverterErrorsAndLimits",
-  "conformance_test.go::TestConformanceCSSSelector/css-err-pseudo-element",
-  "testdata/conformance/css_selector.json#css-err-namespace-empty",
+  "conformance_test.go::TestConformanceCSSSelector",
+  "security_test.go::TestCSSSelectorEnforcesPartsAndNestingLimits",
   "testdata/conformance/css_selector.json#css-err-nested-not",
-  "testdata/conformance/css_selector.json#css-err-star-first-of-type",
-  "testdata/conformance/css_selector.json#css-err-scope-not-at-start",
-  "testdata/conformance/css_selector.json#css-err-pseudo-element-in-has",
+  "testdata/conformance/css_selector.json#css-err-unknown-pseudo",
+  "testdata/conformance/css_selector.json#css-err-unclosed-bracket",
+  "testdata/conformance/css_selector.json#css-err-trailing-combinator",
+  "testdata/conformance/css_selector.json#css-err-html-pseudo-in-xml",
 ]
 
 # ---------------------------------------------------------------------------
@@ -171,9 +141,7 @@ upstream = "Crawler::__construct(), getUri(), getBaseHref(), clear(), count(), g
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-empty-count",
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-clear",
-  "testdata/conformance/crawler_query.json#crawler-empty-count",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-uri-and-base-default",
   "testdata/conformance/crawler_query.json#crawler-clear",
 ]
@@ -181,16 +149,55 @@ tests = [
 [[ability]]
 id = "crawler.add_content"
 upstream = "Crawler::add(), addContent(), addHtmlContent(), addXmlContent() with base href and charset detection"
-status = "covered"
+status = "diverged"
+reason = "HTML is parsed with `golang.org/x/net/html` and XML with `encoding/xml`, not with the PHP extensions. Where PHP's HTML5 parser (lexbor) deviates from the WHATWG algorithm the port keeps the algorithm's result: lexbor drops everything that follows <area>, <base>, <basefont>, <col>, <frame>, <input>, <link> or <param> inside SVG or MathML and everything that follows <isindex>, and rebuilds an open formatting element inside a <textarea> that follows it. Malformed XML is ErrXmlParse where loadXML() fails silently and the crawler stays empty; a DTD, and a namespace prefix the document never declares, are rejected too, where PHP reads the one and keeps the other by its name without a namespace. The charsets are found as PHP finds them; the bytes are then decoded with the encodings of the Encoding Standard, where PHP's HTML parser has no characters for the second half of Shift_JIS (lead bytes E1 to FB: the rarer kanji and the vendor rows) and answers U+FFFD for them, and reads the replacement encoding as an empty document where the port keeps its single U+FFFD. XML bytes are decoded from a byte order mark or from the encoding the declaration names; an encoding that only libxml2 knows, such as UTF-7, is ErrXmlParse, and the CJK encodings are read with the tables of the Encoding Standard, where PHP refuses some byte sequences and reads others."
 core = true
 tests = [
-  "security_test.go::TestCharsetMetaDetectionAndISO88591",
-  "security_test.go::TestXMLNoXXEOrDTDExpansion",
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-base-tag-relative",
+  "conformance_test.go::TestConformanceCrawlerQuery",
+  "security_test.go::TestXMLRejectsDoctypeAndExternalEntities",
+  "testdata/conformance/crawler_query.json#crawler-charset-meta-windows-1251",
+  "testdata/conformance/crawler_query.json#crawler-charset-meta-shift-jis",
+  "testdata/conformance/crawler_query.json#crawler-charset-latin1-without-meta",
+  "testdata/conformance/crawler_query.json#crawler-charset-meta-utf-16-ignored",
+  "testdata/conformance/crawler_query.json#crawler-charset-meta-utf-16-label-replaced",
+  "testdata/conformance/crawler_query.json#crawler-charset-meta-unknown-label-reads-utf-8",
+  "testdata/conformance/crawler_query.json#crawler-charset-meta-unknown-label-kept",
+  "testdata/conformance/crawler_query.json#crawler-charset-utf-8-bom-kept-as-text",
+  "testdata/conformance/crawler_query.json#crawler-charset-utf-16-bom-not-sniffed",
+  "testdata/conformance/crawler_query.json#crawler-charset-meta-in-a-comment-counts",
+  "testdata/conformance/crawler_query.json#crawler-charset-meta-with-blanks-and-uppercase",
+  "testdata/conformance/crawler_query.json#crawler-charset-second-meta-is-not-read",
+  "testdata/conformance/crawler_query.json#crawler-charset-x-user-defined",
+  "testdata/conformance/crawler_query.json#crawler-charset-given-utf-16le",
+  "testdata/conformance/crawler_query.json#crawler-charset-given-utf-16be",
+  "testdata/conformance/crawler_query.json#crawler-charset-given-unknown-sniffs-a-meta",
+  "testdata/conformance/crawler_query.json#crawler-charset-given-unknown-sniffs-a-bom",
+  "testdata/conformance/crawler_query.json#crawler-charset-given-unknown-reads-utf-8",
+  "testdata/conformance/crawler_query.json#crawler-charset-given-unknown-skips-a-comment",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-iso-8859-1",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-iso-8859-1-controls",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-windows-1252",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-us-ascii",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-koi8-r",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-shift-jis",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-iso-2022-jp",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-utf-16le-bom",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-utf-16be-bom",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-utf-16-without-bom",
+  "testdata/conformance/crawler_query.json#crawler-xml-charset-utf-8-bom",
+  "charset_internal_test.go::TestHTMLBytesFollowTheCharsetOrAreSniffed",
+  "charset_internal_test.go::TestXMLBytesFollowTheDeclaration",
+  "differences_test.go::TestShiftJISIsReadWithTheCharactersOfTheEncodingStandard",
+  "differences_test.go::TestReplacementEncodingIsOneReplacementCharacter",
+  "differences_test.go::TestXMLInAnEncodingTheStandardDoesNotKnowIsAnError",
+  "differences_test.go::TestSVGAndMathMLKeepWhatFollowsTheTagsPHPsParserDrops",
+  "differences_test.go::TestTextareaKeepsItsTextWithoutTheFormattingElementPHPRebuilds",
+  "differences_test.go::TestMalformedXMLIsAnErrorWherePHPLeavesAnEmptyCrawler",
+  "differences_test.go::TestDTDIsAnErrorWhetherOrNotItDeclaresEntities",
+  "differences_test.go::TestUndeclaredNamespacePrefixIsAnError",
+  "arena_internal_test.go::TestNamespacesInScopeOfHTMLElements",
+  "arena_internal_test.go::TestDefaultXmlnsDeclaredInScopeAgainIsDropped",
   "testdata/conformance/crawler_query.json#crawler-base-tag-relative",
-  "testdata/conformance/crawler_query.json#crawler-base-tag-absolute",
-  "testdata/conformance/crawler_query.json#crawler-non-html-content-ignored",
-  "testdata/conformance/crawler_query.json#crawler-xml-auto-detect",
 ]
 
 [[ability]]
@@ -212,39 +219,69 @@ upstream = "Crawler::filter($selector) in HTML and XML modes"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-filter-css-basic",
-  "testdata/conformance/crawler_query.json#crawler-filter-css-basic",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-filter-css-chained",
   "testdata/conformance/crawler_query.json#crawler-filter-css-has-and-is",
-  "testdata/conformance/crawler_query.json#crawler-filter-css-nth-child",
-  "testdata/conformance/crawler_query.json#crawler-xml-case-sensitive",
+  "testdata/conformance/crawler_query.json#crawler-css-xml-prefix-attribute",
+  "testdata/conformance/crawler_query.json#crawler-css-xml-prefix-attribute-value",
 ]
 
 [[ability]]
 id = "crawler.filter_xpath"
 upstream = "Crawler::filterXPath($xpath) with fake-root relativization"
-status = "covered"
+status = "diverged"
+reason = "An expression libxml2 refuses, or one that fails on the values it meets, is ErrInvalidXPath where PHP warns and answers an empty crawler. libxml2 2.9.14 reads some malformed expressions silently, such as string( at the end, a trailing | or a step without a node test (///e), and refuses some well-formed ones, such as an absolute path that starts with a non-ASCII name (/é): the port refuses the first and evaluates the second."
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-filter-xpath-relative",
+  "conformance_test.go::TestConformanceCrawlerQuery",
+  "xpath_internal_test.go::TestANameWithoutPrefixMatchesAnElementThatEndsTheDefaultNamespace",
+  "xpath_internal_test.go::TestMalformedExpressionsLibxml2ReadsAreErrors",
+  "xpath_internal_test.go::TestAnAbsolutePathCanStartWithANonASCIIName",
   "testdata/conformance/crawler_query.json#crawler-filter-xpath-relative",
-  "testdata/conformance/crawler_query.json#crawler-filter-xpath-self-element",
-  "testdata/conformance/crawler_query.json#crawler-filter-xpath-union",
   "testdata/conformance/crawler_query.json#crawler-filter-xpath-parent-axis-empty",
 ]
 
 [[ability]]
 id = "crawler.evaluate"
 upstream = "Crawler::evaluate($xpath) returning sub-crawler or scalar values"
-status = "covered"
+status = "diverged"
+reason = "An expression libxml2 refuses, or one that fails on the values it meets (name('x') on an element, position() outside a predicate, a union of a number and a string), is ErrInvalidXPath where PHP warns and answers false. libxml2 2.9.14 reads some malformed expressions silently, such as string( at the end, a trailing | or a step without a node test (///e), and refuses some well-formed ones, such as an absolute path that starts with a non-ASCII name (/é): the port refuses the first and evaluates the second. After a predicate on the context nodes it lists namespace nodes out of document order (name(//p[1]/namespace::*[last()]) answers xml); the port keeps the order of XPath 1.0."
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-evaluate-nodes",
+  "conformance_test.go::TestConformanceCrawlerQuery",
+  "xpath_internal_test.go::TestPositionalLastPredicateSkipsWhatItDoesNotNeed",
+  "xpath_internal_test.go::TestNamespaceAxisOrdersDeclarationsAsLibxml2",
+  "xpath_internal_test.go::TestANameWithoutPrefixMatchesAnElementThatEndsTheDefaultNamespace",
+  "xpath_internal_test.go::TestMalformedExpressionsLibxml2ReadsAreErrors",
+  "xpath_internal_test.go::TestAnAbsolutePathCanStartWithANonASCIIName",
+  "xpath_internal_test.go::TestNamespaceNodesKeepTheirDocumentOrder",
   "testdata/conformance/crawler_query.json#crawler-evaluate-nodes",
   "testdata/conformance/crawler_query.json#crawler-evaluate-count-scalar",
-  "testdata/conformance/crawler_query.json#crawler-evaluate-string-scalar",
-  "testdata/conformance/crawler_query.json#crawler-evaluate-bool-scalar",
-  "testdata/conformance/crawler_query.json#crawler-evaluate-uninitialized-error",
+  "testdata/conformance/crawler_query.json#crawler-xpath-xml-prefix-attributes",
+  "testdata/conformance/crawler_query.json#crawler-xpath-xml-prefix-attribute-local-name",
+  "testdata/conformance/crawler_query.json#crawler-xpath-xml-prefix-attribute-name",
+  "testdata/conformance/crawler_query.json#crawler-xpath-xml-prefix-attribute-namespace-uri",
+  "testdata/conformance/crawler_query.json#crawler-xpath-xml-prefix-is-case-sensitive",
+  "testdata/conformance/crawler_query.json#crawler-xpath-unprefixed-attribute-name",
+  "testdata/conformance/crawler_query.json#crawler-xpath-other-prefix-is-no-namespace",
+  "testdata/conformance/crawler_query.json#crawler-xpath-attribute-count",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-count",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-first-is-xml",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-default-uri",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-in-scope",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-name-test",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-prefix-declaration-is-attribute",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-elements-have-xml",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-xml-count",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-xml-element-predicate",
+  "testdata/conformance/crawler_query.json#crawler-xpath-namespace-axis-xml-nodes-not-listed",
+  "testdata/conformance/crawler_query.json#crawler-xpath-attribute-ancestor-or-self",
+  "testdata/conformance/crawler_query.json#crawler-xpath-attribute-self-name-test",
+  "testdata/conformance/crawler_query.json#crawler-xpath-attribute-self-node-test",
+  "testdata/conformance/crawler_query.json#crawler-xpath-attribute-descendant-or-self",
+  "testdata/conformance/crawler_query.json#crawler-xpath-attribute-following",
+  "testdata/conformance/crawler_query.json#crawler-xpath-attribute-preceding",
+  "testdata/conformance/crawler_query.json#crawler-xpath-attribute-parent",
 ]
 
 [[ability]]
@@ -253,12 +290,9 @@ upstream = "Crawler::registerNamespace(), setDefaultNamespacePrefix(), automatic
 status = "covered"
 core = false
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-xml-register-namespace",
-  "testdata/conformance/crawler_query.json#crawler-xml-default-ns-stripped",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-xml-multi-namespace-default-prefix",
-  "testdata/conformance/crawler_query.json#crawler-xml-custom-default-prefix",
   "testdata/conformance/crawler_query.json#crawler-xml-register-namespace",
-  "testdata/conformance/crawler_query.json#crawler-xml-unknown-prefix-error",
 ]
 
 [[ability]]
@@ -267,11 +301,10 @@ upstream = "Crawler::xpathLiteral($s)"
 status = "covered"
 core = true
 tests = [
-  "cssselector/converter_test.go::TestXPathLiteral",
-  "conformance_test.go::TestConformanceURIResolver/xpath-lit-both-quotes",
-  "testdata/conformance/uri_resolver.json#xpath-lit-plain",
+  "conformance_test.go::TestConformanceURIResolverAndXPathLiteral",
   "testdata/conformance/uri_resolver.json#xpath-lit-both-quotes",
   "testdata/conformance/uri_resolver.json#xpath-lit-multiple-single-and-double",
+  "testdata/conformance/uri_resolver.json#xpath-lit-empty",
 ]
 
 # ---------------------------------------------------------------------------
@@ -284,12 +317,8 @@ upstream = "Crawler::eq(), first(), last(), slice()"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-eq-first-last",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-eq-first-last",
-  "testdata/conformance/crawler_query.json#crawler-eq-out-of-bounds",
-  "testdata/conformance/crawler_query.json#crawler-first",
-  "testdata/conformance/crawler_query.json#crawler-last",
-  "testdata/conformance/crawler_query.json#crawler-slice-offset-length",
   "testdata/conformance/crawler_query.json#crawler-slice-negative-offset",
 ]
 
@@ -299,9 +328,10 @@ upstream = "Crawler::each(), reduce()"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-reduce",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-reduce",
-  "testdata/conformance/crawler_query.json#crawler-filter-css-basic",
+  "testdata/conformance/crawler_query.json#crawler-reduce-even-index",
+  "testdata/conformance/crawler_query.json#crawler-reduce-on-empty-selection",
 ]
 
 [[ability]]
@@ -310,7 +340,7 @@ upstream = "Crawler::children(?string $selector = null)"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-children-all",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-children-all",
   "testdata/conformance/crawler_query.json#crawler-children-selector",
 ]
@@ -321,9 +351,8 @@ upstream = "Crawler::siblings(), nextAll(), previousAll()"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-siblings",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-siblings",
-  "testdata/conformance/crawler_query.json#crawler-next-all",
   "testdata/conformance/crawler_query.json#crawler-previous-all",
 ]
 
@@ -333,8 +362,10 @@ upstream = "Crawler::ancestors()"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-ancestors",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-ancestors",
+  "testdata/conformance/crawler_query.json#crawler-ancestors-of-a-child-of-body",
+  "testdata/conformance/crawler_query.json#crawler-ancestors-of-nothing",
 ]
 
 [[ability]]
@@ -343,12 +374,9 @@ upstream = "Crawler::matches($selector), closest($selector)"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-closest-ancestor",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-matches-true",
-  "testdata/conformance/crawler_query.json#crawler-matches-false",
-  "testdata/conformance/crawler_query.json#crawler-closest-self",
   "testdata/conformance/crawler_query.json#crawler-closest-ancestor",
-  "testdata/conformance/crawler_query.json#crawler-closest-none",
 ]
 
 # ---------------------------------------------------------------------------
@@ -361,13 +389,9 @@ upstream = "Crawler::text($default, $normalizeWhitespace), innerText($normalizeW
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-text-normalized",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-text-normalized",
-  "testdata/conformance/crawler_query.json#crawler-text-raw",
-  "testdata/conformance/crawler_query.json#crawler-text-default-empty",
-  "testdata/conformance/crawler_query.json#crawler-text-empty-error",
   "testdata/conformance/crawler_query.json#crawler-inner-text-normalized",
-  "testdata/conformance/crawler_query.json#crawler-inner-text-raw",
 ]
 
 [[ability]]
@@ -376,10 +400,17 @@ upstream = "Crawler::html($default), outerHtml()"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-html-inner",
+  "conformance_test.go::TestConformanceCrawlerQuery",
+  "arena_internal_test.go::TestAttributeValuesInDoubleQuotesUnlessTheyHoldOne",
   "testdata/conformance/crawler_query.json#crawler-html-inner",
-  "testdata/conformance/crawler_query.json#crawler-html-default-empty",
   "testdata/conformance/crawler_query.json#crawler-outer-html",
+  "testdata/conformance/crawler_query.json#crawler-html-url-attribute-with-quote",
+  "testdata/conformance/crawler_query.json#crawler-html-drops-control-characters",
+  "testdata/conformance/crawler_query.json#crawler-outer-html-drops-control-characters-in-attributes",
+  "testdata/conformance/crawler_query.json#crawler-outer-html-uri-attribute-drops-control-characters",
+  "testdata/conformance/crawler_query.json#crawler-html-script-keeps-control-characters",
+  "testdata/conformance/crawler_query.json#crawler-html-bom-after-a-script-is-kept",
+  "testdata/conformance/crawler_query.json#crawler-html-bom-in-head-text-is-kept",
 ]
 
 [[ability]]
@@ -388,20 +419,22 @@ upstream = "Crawler::attr($attribute, $default), nodeName()"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-attr-present",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-attr-present",
-  "testdata/conformance/crawler_query.json#crawler-attr-empty-string",
   "testdata/conformance/crawler_query.json#crawler-attr-missing-default",
-  "testdata/conformance/crawler_query.json#crawler-attr-missing-null",
+  "testdata/conformance/crawler_query.json#crawler-attr-xml-prefix-attribute",
+  "testdata/conformance/crawler_query.json#crawler-attr-xml-prefix-attribute-local-name-misses",
 ]
 
 [[ability]]
 id = "crawler.extract"
 upstream = "Crawler::extract(array $attributes) (_text, _name, attributes)"
-status = "covered"
+status = "diverged"
+reason = "For an attribute of a node that is not an element, extract() gives an empty string, where PHP stops with a fatal Error (Call to undefined method DOMText::getAttribute())."
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-extract-multi",
+  "conformance_test.go::TestConformanceCrawlerQuery",
+  "differences_test.go::TestExtractGivesAnEmptyStringForAnAttributeOfATextNode",
   "testdata/conformance/crawler_query.json#crawler-extract-single",
   "testdata/conformance/crawler_query.json#crawler-extract-multi",
 ]
@@ -416,13 +449,9 @@ upstream = "UriResolver::resolve($uri, $baseUri)"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceURIResolver/uri-root-relative-dot-segments",
-  "testdata/conformance/uri_resolver.json#uri-absolute-https",
-  "testdata/conformance/uri_resolver.json#uri-fragment-only",
-  "testdata/conformance/uri_resolver.json#uri-protocol-relative",
-  "testdata/conformance/uri_resolver.json#uri-root-relative-dot-segments",
+  "conformance_test.go::TestConformanceURIResolverAndXPathLiteral",
   "testdata/conformance/uri_resolver.json#uri-relative-parent",
-  "testdata/conformance/uri_resolver.json#uri-err-relative-without-base",
+  "testdata/conformance/uri_resolver.json#uri-protocol-relative",
 ]
 
 [[ability]]
@@ -431,11 +460,10 @@ upstream = "Crawler::selectLink(), link(), links(), Link::getUri(), getMethod(),
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-select-link-text",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-select-link-text",
-  "testdata/conformance/crawler_query.json#crawler-select-link-img-alt",
   "testdata/conformance/crawler_query.json#crawler-links-all",
-  "testdata/conformance/crawler_query.json#crawler-link-invalid-tag-error",
+  "testdata/conformance/crawler_query.json#crawler-link-relative-without-base-uri",
 ]
 
 [[ability]]
@@ -444,9 +472,10 @@ upstream = "Crawler::selectImage(), image(), images(), Image::getUri(), getMetho
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-select-image",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-select-image",
   "testdata/conformance/crawler_query.json#crawler-images-all",
+  "testdata/conformance/crawler_query.json#crawler-image-relative-without-base-uri",
 ]
 
 # ---------------------------------------------------------------------------
@@ -459,14 +488,12 @@ upstream = "Crawler::selectButton(), form(), Form::getFormNode(), getName(), get
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerForms/form-basic-get-query-merge",
+  "conformance_test.go::TestConformanceCrawlerForms",
   "testdata/conformance/crawler_forms.json#form-basic-get-query-merge",
   "testdata/conformance/crawler_forms.json#form-button-formaction-formmethod",
-  "testdata/conformance/crawler_forms.json#form-html5-external-form-attr",
-  "testdata/conformance/crawler_forms.json#form-image-submit-coordinates",
-  "testdata/conformance/crawler_forms.json#form-direct-form-element",
-  "testdata/conformance/crawler_forms.json#form-err-non-form-node",
-  "testdata/conformance/crawler_forms.json#form-err-button-without-form",
+  "testdata/conformance/crawler_forms.json#form-relative-action-without-base-uri",
+  "testdata/conformance/crawler_forms.json#form-get-uri-existing-query-round-trip",
+  "testdata/conformance/crawler_forms.json#form-get-uri-max-input-vars",
 ]
 
 [[ability]]
@@ -475,10 +502,9 @@ upstream = "InputFormField, TextareaFormField, FormField::getName(), getValue(),
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerForms/form-basic-post-and-set-values",
+  "conformance_test.go::TestConformanceCrawlerForms",
   "testdata/conformance/crawler_forms.json#form-basic-post-and-set-values",
   "testdata/conformance/crawler_forms.json#form-disabled-fieldset-first-legend-exception",
-  "testdata/conformance/crawler_forms.json#form-template-ignored-vs-turbo-stream",
 ]
 
 [[ability]]
@@ -487,14 +513,20 @@ upstream = "ChoiceFormField (select, multiple select, checkbox, radio): select()
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerForms/form-select-single-default-and-select-by-text",
-  "testdata/conformance/crawler_forms.json#form-select-single-default-and-select-by-text",
+  "conformance_test.go::TestConformanceCrawlerForms",
+  "form_internal_test.go::TestChoiceErrorsNameTheFieldAndComeInOrder",
+  "form_internal_test.go::TestChoiceFieldsCompareOptionValuesAsPHPDoes",
   "testdata/conformance/crawler_forms.json#form-select-by-text-action",
   "testdata/conformance/crawler_forms.json#form-select-multiple-and-disabled-option",
-  "testdata/conformance/crawler_forms.json#form-checkbox-tick-untick",
-  "testdata/conformance/crawler_forms.json#form-radio-group-and-disabled",
-  "testdata/conformance/crawler_forms.json#form-disable-validation",
-  "testdata/conformance/crawler_forms.json#form-invalid-choice-error",
+  "testdata/conformance/crawler_forms.json#form-select-rejects-first-unknown-value",
+  "testdata/conformance/crawler_forms.json#form-select-message-names-the-field",
+  "testdata/conformance/crawler_forms.json#form-select-unknown-value-rejected",
+  "testdata/conformance/crawler_forms.json#form-select-loose-string-equality",
+  "testdata/conformance/crawler_forms.json#form-select-loose-string-equality-blank-padded",
+  "testdata/conformance/crawler_forms.json#form-radio-loose-string-equality",
+  "testdata/conformance/crawler_forms.json#form-checkbox-loose-string-equality",
+  "testdata/conformance/crawler_forms.json#form-select-multiple-loose-equality",
+  "testdata/conformance/crawler_forms.json#form-select-multiple-rejects-duplicate-before-unknown",
 ]
 
 [[ability]]
@@ -503,23 +535,32 @@ upstream = "FileFormField: upload(), setFilePath(), setErrorCode(), Form::getFil
 status = "covered"
 core = false
 tests = [
+  "conformance_test.go::TestConformanceCrawlerForms",
   "security_test.go::TestFileFormFieldUploadAndCleanup",
-  "conformance_test.go::TestConformanceCrawlerForms/form-file-field-post-and-error-code",
   "testdata/conformance/crawler_forms.json#form-file-field-post-and-error-code",
-  "testdata/conformance/crawler_forms.json#form-file-field-get-returns-empty",
 ]
 
 [[ability]]
 id = "form.registry_and_values"
 upstream = "Form::setValues(), getValues(), getPhpValues(), has(), get(), set(), remove(), all(), disableValidation()"
-status = "covered"
+status = "diverged"
+reason = "A value for a field that takes several values is a list: SetValues() refuses a map, where PHP keeps the array's keys. PHPValues() and PHPFiles() return a map keyed by name where PHP returns a list: two fields named 0[] give PHP ['', ''] and the port {\"0\": \"\", \"1\": \"\"}. Where remove() ends in PHP with a fatal Error, the port answers ErrFieldAsArray."
 core = true
 tests = [
-  "conformance_test.go::TestConformanceCrawlerForms/form-nested-brackets-and-php-values",
+  "conformance_test.go::TestConformanceCrawlerForms",
+  "form_internal_test.go::TestFieldUnderFalsyBaseKeyTakesAnEarlierFieldsPlace",
+  "form_internal_test.go::TestArrayValuesAreSetLeafByLeaf",
+  "form_internal_test.go::TestRemoveStopsWherePHPUsesAFieldAsAnArray",
+  "form_internal_test.go::TestURIRoundTripsTheQueryOfTheActionAsPHPDoes",
+  "form_internal_test.go::TestURIReadsAsManyVariablesAsMaxInputVars",
+  "form_internal_test.go::TestPHPValuesStayAMapWherePHPAnswersAList",
   "testdata/conformance/crawler_forms.json#form-nested-brackets-and-php-values",
   "testdata/conformance/crawler_forms.json#form-remove-field",
-  "testdata/conformance/crawler_forms.json#form-base-href-empty-vs-relative-action",
-  "testdata/conformance/crawler_forms.json#form-base-href-relative-action",
+  "testdata/conformance/crawler_forms.json#form-values-under-falsy-base-key-replace-earlier-field",
+  "testdata/conformance/crawler_forms.json#form-field-named-zero-is-not-registered",
+  "testdata/conformance/crawler_forms.json#form-get-uri-existing-query-round-trip",
+  "testdata/conformance/crawler_forms.json#form-get-values-dots-and-spaces-in-names",
+  "testdata/conformance/crawler_forms.json#form-get-uri-max-input-vars",
 ]
 
 # ---------------------------------------------------------------------------
@@ -532,13 +573,7 @@ upstream = "Test/Constraint: CrawlerSelectorExists, CrawlerSelectorCount, Crawle
 status = "covered"
 core = false
 tests = [
-  "laraveldomcrawler/domcrawler_test.go::TestPackageRegistrationAndServiceMiddleware",
-  "conformance_test.go::TestConformanceCrawlerQuery/crawler-constraint-exists-true",
+  "conformance_test.go::TestConformanceCrawlerQuery",
   "testdata/conformance/crawler_query.json#crawler-constraint-exists-true",
-  "testdata/conformance/crawler_query.json#crawler-constraint-count-true",
-  "testdata/conformance/crawler_query.json#crawler-constraint-text-same",
-  "testdata/conformance/crawler_query.json#crawler-constraint-text-contains",
-  "testdata/conformance/crawler_query.json#crawler-constraint-any-text-same",
-  "testdata/conformance/crawler_query.json#crawler-constraint-any-text-contains",
   "testdata/conformance/crawler_query.json#crawler-constraint-attr-same",
 ]

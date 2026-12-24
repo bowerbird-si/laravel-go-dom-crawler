@@ -23,7 +23,7 @@ title = "Links, images, and HTML forms"
 text = "Resolves RFC 3986 relative URIs and models Input, Textarea, Choice (including SelectByText), and File form fields with PHP bracket expansion."
 
 [[feature]]
-title = "Laravel for Go v0.3.0 adapter"
+title = "Laravel for Go v0.5.0 adapter"
 text = "laraveldomcrawler adds package config registration, bounded httpclient/http response crawling, and chainable webtest DOM assertions."
 
 [[example]]

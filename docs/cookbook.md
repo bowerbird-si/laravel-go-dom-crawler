@@ -105,7 +105,7 @@ func parseAtomEntries(feedXML string) ([][]string, error) {
 }
 ```
 
-**How it works and pitfalls:** When an XML document has both a default `xmlns` and prefixed `xmlns:*` declarations, `FilterXPath` requires a prefix for the default namespace (`default` unless overridden via `SetDefaultNamespacePrefix`). `NewFromXML` ignores `<!DOCTYPE>` and `<!ENTITY>` directives so XXE and billion-laughs payloads cannot execute.
+**How it works and pitfalls:** When an XML document has both a default `xmlns` and prefixed `xmlns:*` declarations, `FilterXPath` requires a prefix for the default namespace (`default` unless overridden via `SetDefaultNamespacePrefix`). `NewFromXML` refuses a document that has a `<!DOCTYPE>` with `domcrawler.ErrXmlParse`, so neither an external entity nor an entity bomb is ever read.
 
 ## Fill, validate, and submit a form with nested PHP fields
 
@@ -129,26 +129,26 @@ func prepareRegistration(pageHTML, pageURI string) (string, map[string]any, erro
 	}
 	defer func() { _ = form.Cleanup() }()
 
-	if err := form.SetValues(map[string]any{
+	if err := form.SetValues(domcrawler.InputValues(map[string]any{
 		"user[name]":   "Jane Van Placeholder",
 		"user[handle]": "jane_placeholder",
-	}); err != nil {
+	})); err != nil {
 		return "", nil, err
 	}
 
-	rawCountry, err := form.Get("user[country]")
+	country, err := form.Choice("user[country]")
 	if err != nil {
 		return "", nil, err
 	}
-	if err := rawCountry.(*domcrawler.ChoiceFormField).SelectByText("The Netherlands"); err != nil {
+	if err := country.SelectByText("The Netherlands"); err != nil {
 		return "", nil, err
 	}
 
-	rawTerms, err := form.Get("accept_terms")
+	terms, err := form.Choice("accept_terms")
 	if err != nil {
 		return "", nil, err
 	}
-	if err := rawTerms.(*domcrawler.ChoiceFormField).Tick(); err != nil {
+	if err := terms.Tick(); err != nil {
 		return "", nil, err
 	}
 
@@ -160,7 +160,7 @@ func prepareRegistration(pageHTML, pageURI string) (string, map[string]any, erro
 }
 ```
 
-**How it works and pitfalls:** `ChoiceFormField` validates values against the `<option>` values in the document by default and returns `domcrawler.ErrInvalidArgument` on unknown options. Call `form.DisableValidation()` only when testing server-side rejection of invalid inputs. Always `defer form.Cleanup()` if any `FileFormField` uses `Upload`.
+**How it works and pitfalls:** `ChoiceFormField` validates values against the `<option>` values in the document by default and returns `domcrawler.ErrInvalidArgument` on unknown options; `SelectByText` matches the text of an option as PHP's `trim()` leaves it. `InputValues` gives the map's keys in order, so the fields are set in the same order on every run. Call `form.DisableValidation()` only when testing a rejection of invalid input. Always `defer form.Cleanup()` if any `FileFormField` uses `Upload`.
 
 ## Precompile CSS selectors with strict bounds
 
@@ -187,7 +187,7 @@ func compileUntrustedSelector(expr string) (string, error) {
 }
 ```
 
-**How it works and pitfalls:** `Converter` is safe for concurrent use across goroutines. Invalid syntax returns `cssselector.ErrSyntax`, unsupported constructs (such as pseudo-elements `::before`) return `cssselector.ErrExpression`, and oversized/deeply nested selectors return an error matching both `cssselector.ErrSyntax` and `cssselector.ErrLimitExceeded`.
+**How it works and pitfalls:** `Converter` is safe for concurrent use across goroutines. Invalid syntax returns `cssselector.ErrSyntax`, unsupported constructs (such as pseudo-elements `::before`) return `cssselector.ErrExpression`, a selector longer than `MaxSelectorBytes` returns `cssselector.ErrLimitExceeded`, and one with more parts or nesting than `MaxParts`, `MaxNestingDepth` or `MaxHasNestingDepth` allow returns `cssselector.ErrSyntax`, as Symfony's parser does too.
 
 ## Assert rendered HTML in a Laravel for Go handler test
 

@@ -108,7 +108,8 @@ func (c *Crawler) AnySelectorTextContains(selector, expectedText string) (bool, 
 
 // SelectorAttributeValueSame reports whether the first node matching selector
 // has trimmed attribute value equal to expectedValue, matching Symfony's
-// CrawlerSelectorAttributeValueSame constraint.
+// CrawlerSelectorAttributeValueSame constraint: as `trim($crawler->attr($attribute) ?? ”)` reads
+// it there, an attribute the node has not matches the empty string.
 func (c *Crawler) SelectorAttributeValueSame(selector, attribute, expectedValue string) (bool, error) {
 	sub, err := c.Filter(selector)
 	if err != nil {
@@ -117,9 +118,9 @@ func (c *Crawler) SelectorAttributeValueSame(selector, attribute, expectedValue 
 	if sub.Count() == 0 {
 		return false, nil
 	}
-	val, _, err := sub.Attr(attribute)
+	value, _, err := sub.Attr(attribute)
 	if err != nil {
 		return false, err
 	}
-	return expectedValue == phpTrim(val), nil
+	return expectedValue == phpTrim(value), nil
 }

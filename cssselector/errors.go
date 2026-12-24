@@ -14,22 +14,55 @@ var (
 	// ErrExpression reports an unsupported or invalid translation expression
 	// (Symfony's ExpressionErrorException).
 	ErrExpression = errors.New("cssselector: expression error")
-	// ErrInternal reports an unexpected internal parser error
-	// (Symfony's InternalErrorException).
-	ErrInternal = errors.New("cssselector: internal error")
-	// ErrLimitExceeded reports that a selector exceeded a configured complexity
-	// or size limit.
+	// ErrLimitExceeded reports that a selector exceeded a configured complexity or size limit.
 	ErrLimitExceeded = errors.New("cssselector: limit exceeded")
 )
 
+// selectorError is what the parser and the translator refuse: Message is the text of the
+// exception Symfony throws for it, and Kind tells which: [ErrSyntax] or [ErrExpression].
+type selectorError struct {
+	Kind    error
+	Message string
+}
+
+func (e *selectorError) Error() string { return e.Message }
+
+func (e *selectorError) Unwrap() error { return e.Kind }
+
 func syntaxError(format string, args ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{ErrSyntax}, args...)...)
+	return &selectorError{Kind: ErrSyntax, Message: fmt.Sprintf(format, args...)}
 }
 
 func expressionError(format string, args ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{ErrExpression}, args...)...)
+	return &selectorError{Kind: ErrExpression, Message: fmt.Sprintf(format, args...)}
 }
 
-func limitError(format string, args ...any) error {
-	return fmt.Errorf("%w: %w: "+format, append([]any{ErrSyntax, ErrLimitExceeded}, args...)...)
+// PHPErrorClass returns the class of the Symfony exception err stands for: SyntaxErrorException,
+// ExpressionErrorException or LimitExceeded (a safety limit of this port, which PHP does not
+// have), and "" for an error that is not one of this package's.
+func PHPErrorClass(err error) string {
+	switch {
+	case errors.Is(err, ErrLimitExceeded):
+		return "LimitExceeded"
+	case errors.Is(err, ErrExpression):
+		return "ExpressionErrorException"
+	case errors.Is(err, ErrSyntax):
+		return "SyntaxErrorException"
+	}
+	return ""
 }
+
+// LimitError reports a selector over one of the [Limits].
+type LimitError struct {
+	// Limit names the limit.
+	Limit string
+	// Max is the limit's bound.
+	Max int
+}
+
+func (e *LimitError) Error() string {
+	return fmt.Sprintf("cssselector: limit %s exceeded (max %d)", e.Limit, e.Max)
+}
+
+// Is makes the error answer to [ErrLimitExceeded].
+func (e *LimitError) Is(target error) bool { return target == ErrLimitExceeded }

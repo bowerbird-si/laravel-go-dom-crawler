@@ -1,52 +1,73 @@
 # Links, images, and forms
 
-Resolve relative URIs against base URLs, extract `Link` and `Image` elements, and populate, validate, and serialize HTML forms and form fields.
+Resolve relative URIs, read the `Link` and `Image` elements of a document, and fill an HTML form as its fields submit it.
 
 ## Base-URI resolution
 
-`domcrawler.ResolveURI(uri, baseURI)` turns a relative, scheme-relative, query-only, or fragment URI into an absolute URI using RFC 3986 path canonicalization:
+`domcrawler.ResolveURI(uri, baseURI)` resolves a relative, protocol-relative, query-only or fragment URI as Symfony's `UriResolver::resolve()` does:
 
-- Absolute URIs (with any scheme such as `https:`, `mailto:`, `data:`) are returned trimmed as-is.
-- Empty `uri` returns `baseURI` without its `#fragment`.
-- `#section` replaces any fragment on `baseURI`; `?k=v` replaces both query and fragment.
-- `//cdn.example.com/app.js` inherits the scheme of `baseURI`.
-- Passing a relative URI with an empty `baseURI` returns `domcrawler.ErrRelativeURIWithoutBase`.
+- An absolute URI, with any scheme (`https:`, `mailto:`, `data:`), comes back trimmed as it is.
+- An empty `uri` gives `baseURI` without its `#fragment`.
+- `#section` replaces the fragment of `baseURI`; `?k=v` replaces its query and its fragment.
+- `//cdn.example.com/app.js` takes the scheme of `baseURI`.
+- Without a base URI, a `uri` that is not absolute is `domcrawler.ErrRelativeURIWithoutBase`. Give one base URI as the second argument, or none; as in PHP, the empty string is a base URI of its own.
 
-When `AddHTMLContent` loads an HTML document containing `<base href="...">`, the crawler resolves that `<base>` tag against the initial URI and stores it as `BaseHref()`.
+When an HTML document has a `<base href="...">`, the crawler resolves it against the page's URI and `BaseHref()` gives the result.
 
 ## Links and images
 
-- `crawler.SelectLink(text)` selects `<a>` elements whose normalized text or child `<img alt>` contains `text`.
-- `crawler.Link(method...)` returns a `*domcrawler.Link` for the first element (`<a>`, `<area>`, or `<link>`); `Links()` returns links for every element in the selection. Call `link.URI()` and `link.Method()`.
-- `crawler.SelectImage(alt)` selects `<img>` elements whose normalized `alt` contains `alt`.
-- `crawler.Image()` and `crawler.Images()` wrap `<img>` nodes and resolve `src` via `img.URI()`.
+- `crawler.SelectLink(text)` selects the `<a>` elements whose text, or the `alt` of an `<img>` in it, has `text` as a word.
+- `crawler.Link(method...)` gives the `*domcrawler.Link` of the first node, an `<a>`, `<area>` or `<link>` element; `crawler.Links()` gives one for every node. `link.URI()` resolves the `href` and `link.Method()` gives the method.
+- `crawler.SelectImage(alt)` selects the `<img>` elements whose `alt` has `alt` as a word.
+- `crawler.Image()` and `crawler.Images()` give the `*domcrawler.Image` of the nodes; `img.URI()` resolves the `src`.
 
-Calling `Link()` or `Image()` on a non-matching tag (such as `<div>`) returns `domcrawler.ErrInvalidNode`.
+A method that needs one node on an empty crawler returns `domcrawler.ErrEmptyNodeList`. `Link()` and `Image()` on an element of another tag, such as `<div>`, return `domcrawler.ErrInvalidNode`, where PHP throws `LogicException`.
 
 ## HTML forms
 
-Select either a submit button (`SelectButton(value)`) or a `<form>` element (`Filter("form")`) and call `Form(values, method...)`:
+Select a submit button with `SelectButton(value)`, or the `<form>` element with `Filter("form")`, then call `Form(values, method...)`:
 
-- `Form` resolves the `<form>` element through the button's HTML5 `form="id"` attribute or ancestor `<form>`.
-- HTML5 `formaction` and `formmethod` attributes on the submit button override the form's `action` and `method`.
-- `<input type="image" name="coord">` submits `coord.x=0` and `coord.y=0`.
-- Fields outside `<form>` linked via `form="id"` are included when the form has an `id`; fields inside `<template>` are ignored unless inside `<turbo-stream>`.
-- When `<base href>` is present, it applies to non-empty `action` attributes, while an empty `action` resolves against the document's `URI()`.
-- For non-body methods (such as `GET`), `form.URI()` merges existing action query parameters with `form.OrderedValues()`.
+```go
+button, err := crawler.SelectButton("Register")
+if err != nil {
+	return err
+}
+form, err := button.Form(domcrawler.InputValues(map[string]any{"handle": "jane_placeholder"}))
+if err != nil {
+	return err
+}
+defer form.Cleanup()
+```
 
-### Form fields
+- `values` is a `[]domcrawler.ValuePair`, in the order PHP's array has them: `Form` sets them in that order and stops at the first field that refuses its value. `domcrawler.InputValues` builds the list from a Go map, with its keys in order.
+- `Form` finds the `<form>` through the button's `form` attribute or its ancestors.
+- The button's `formaction` and `formmethod` attributes override the form's `action` and `method`, and `method`, when it is not empty, overrides both.
+- `<input type="image" name="coord">` submits `coord.x` and `coord.y`.
+- The `action` resolves against the URI of the page, or against the document's `<base href>` when the crawler has one and the form has an `action`.
+- For a form that sends its fields in the query string, such as a `GET` form, `form.URI()` reads the query of the action as PHP's `parse_str()` does and adds the fields to it.
 
-| Field type | HTML elements | Key methods |
+### Fields
+
+`form.Field(name)` gives the field a name reaches, and `form.Choice(name)` and `form.File(name)` a choice or a file field; `form.Has(name)` tells whether the name reaches a field. A name reaches into a group of fields by its brackets: `user[name]`.
+
+| Field type | HTML elements | Methods |
 | --- | --- | --- |
-| `*InputFormField` | `<input>` (text, hidden, email, etc.), `<button>` | `Value()`, `StringValue()`, `SetValue()`, `IsDisabled()`, `Label()` |
-| `*TextareaFormField` | `<textarea>` | `Value()`, `StringValue()`, `SetValue()`, `IsDisabled()`, `Label()` |
-| `*ChoiceFormField` | `<select>`, `<input type="checkbox">`, `<input type="radio">` | `Select()`, `SelectByText()`, `Tick()`, `Untick()`, `AddChoice()`, `DisableValidation()`, `AvailableOptionValues()`, `IsMultiple()`, `Type()` |
-| `*FileFormField` | `<input type="file">` | `Upload(path)`, `SetFilePath(path)`, `SetErrorCode(code)`, `FileValue()`, `Cleanup()` |
+| `*InputFormField` | `<input>`, and a `<button>` that submits | `Value()`, `SetValue(value)`, `IsDisabled()`, `Label()`, `LabelText()` |
+| `*TextareaFormField` | `<textarea>` | `Value()`, `SetValue(value)`, `IsDisabled()`, `Label()`, `LabelText()` |
+| `*ChoiceFormField` | `<select>`, `<input type="checkbox">`, `<input type="radio">` | `Select(value)`, `SelectByText(text)`, `SelectTexts(texts)`, `Tick()`, `Untick()`, `AvailableOptionValues()`, `IsMultiple()`, `Type()`, `DisableValidation()` |
+| `*FileFormField` | `<input type="file">` | `Upload(path)`, `SetFilePath(path)`, `SetErrorCode(code)`, `Value()`, `Cleanup()` |
 
-### Reading submitted values
+`form.SetValues(values)` sets several fields, `form.SetField(name, value)` one; `form.Remove(name)` takes one out.
 
-- `form.Values()` returns a flat map of non-disabled, non-file fields keyed by fully qualified name (for example `user[name]`).
-- `form.OrderedValues()` preserves deterministic DOM/registry order.
-- `form.PHPValues()` expands bracket notation (`user[roles][0]`) into nested Go maps and slices, matching PHP's `Form::getPhpValues()`.
-- `form.Files()` and `form.PHPFiles()` return non-disabled file fields for `POST`, `PUT`, `DELETE`, and `PATCH` forms (and an empty map for `GET`).
-- Always `defer form.Cleanup()` when using `FileFormField.Upload(path)` so temporary upload copies are removed.
+### What the form submits
+
+- `form.OrderedValues()` gives the fields that are not disabled and have a value, with their values, in the order the form lists them, as `Form::getValues()` does; `form.Values()` gives the same keyed by name.
+- `form.PHPValues()` gives them as `Form::getPhpValues()` does: `user[roles][0]` becomes a nested map, or a slice where the keys count from 0.
+- `form.OrderedFiles()` and `form.Files()` give the file fields, and `form.PHPFiles()` the same as PHP's `getPhpFiles()`: none for a form that sends its fields in the query string.
+- `FileFormField.Upload(path)` copies the file to a temporary file. Call `form.Cleanup()` when the form is done: PHP removes its copies when the request ends, Go has no such moment.
+
+## Differences from PHP
+
+- A field that takes several values, such as a `<select multiple>`, takes a list in Go: `SetValues` refuses a map where PHP keeps the keys of the array.
+- `PHPValues()` and `PHPFiles()` are maps keyed by name where PHP returns a list: two fields named `0[]` give PHP `["", ""]` and the port `{"0": "", "1": ""}`.
+- Where `Remove(name)` ends in PHP with a fatal `Error`, because the last segment of the name lies under a field, it answers `domcrawler.ErrFieldAsArray`.

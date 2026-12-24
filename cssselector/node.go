@@ -71,7 +71,7 @@ type SelectorNode struct {
 func newSelectorNode(tree Node, pseudoElement string) *SelectorNode {
 	return &SelectorNode{
 		Tree:          tree,
-		PseudoElement: strings.ToLower(pseudoElement),
+		PseudoElement: pseudoElement,
 	}
 }
 
@@ -186,7 +186,7 @@ type PseudoNode struct {
 func newPseudoNode(selector Node, identifier string) *PseudoNode {
 	return &PseudoNode{
 		Selector:   selector,
-		Identifier: strings.ToLower(identifier),
+		Identifier: identifier,
 	}
 }
 
@@ -210,7 +210,7 @@ type FunctionNode struct {
 func newFunctionNode(selector Node, name string, args []Token) *FunctionNode {
 	return &FunctionNode{
 		Selector:  selector,
-		Name:      strings.ToLower(name),
+		Name:      asciiLowercase(name),
 		Arguments: args,
 	}
 }

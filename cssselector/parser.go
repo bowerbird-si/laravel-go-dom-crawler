@@ -3,24 +3,9 @@
 
 package cssselector
 
-import (
-	"regexp"
-	"strconv"
-	"strings"
-)
+import "strings"
 
-type parser struct {
-	limits          Limits
-	hasNestingDepth int
-	nestingDepth    int
-	parts           int
-}
-
-func newParser(limits Limits) *parser {
-	return &parser{limits: limits}
-}
-
-// Parse parses a CSS selector list into AST nodes.
+// Parse parses a CSS selector list into its syntax trees, within the limits.
 func Parse(source string, opts ...Option) ([]*SelectorNode, error) {
 	cfg := defaultConfig()
 	for _, opt := range opts {
@@ -32,127 +17,122 @@ func Parse(source string, opts ...Option) ([]*SelectorNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(source) > limits.MaxSelectorBytes {
-		return nil, limitError("selector length %d exceeds limit %d", len(source), limits.MaxSelectorBytes)
-	}
-	return newParser(limits).parse(source)
+	return parseSelectors(source, limits)
 }
 
-func (p *parser) parse(source string) ([]*SelectorNode, error) {
+// parseSelectors parses a CSS selector list with Symfony's shortcut parsers first, then the full
+// parser.
+func parseSelectors(source string, limits Limits) ([]*SelectorNode, error) {
+	if len(source) > limits.MaxSelectorBytes {
+		return nil, &LimitError{Limit: "max_selector_bytes", Max: limits.MaxSelectorBytes}
+	}
+
+	// Shortcut 1: EmptyStringParser
+	if source == "" {
+		return []*SelectorNode{newSelectorNode(&ElementNode{Element: "*"}, "")}, nil
+	}
+
+	// Shortcut 2: ElementParser, ClassParser, HashParser
+	if selectors, ok := tryShortcuts(source); ok {
+		return selectors, nil
+	}
+
 	stream, err := tokenize(source)
 	if err != nil {
 		return nil, err
 	}
-	return p.parseSelectorList(stream, false)
+	return (&parser{limits: limits}).parseSelectorList(stream, false)
 }
 
-// ParseSeries parses the An+B argument of :nth-child() and related functions,
-// matching Symfony's Parser::parseSeries().
-func ParseSeries(tokens []Token) (int, int, error) {
-	var b strings.Builder
-	for _, tok := range tokens {
-		if tok.isString() {
-			return 0, 0, syntaxError("string tokens are not allowed in series")
-		}
-		b.WriteString(tok.Value)
-	}
-
-	joined := strings.ToLower(phpTrim(b.String()))
-	parseInt := func(s string) (int, error) {
-		v, ok := parsePHPInt(s)
-		if !ok {
-			return 0, syntaxError("invalid series integer %q", s)
-		}
-		return v, nil
-	}
-
-	switch {
-	case joined == "odd":
-		return 2, 1, nil
-	case joined == "even":
-		return 2, 0, nil
-	case joined == "n":
-		return 1, 0, nil
-	case !strings.Contains(joined, "n"):
-		n, err := parseInt(joined)
-		if err != nil {
-			return 0, 0, err
-		}
-		return 0, n, nil
-	}
-
-	split := strings.Split(joined, "n")
-	first := split[0]
-	var aVal int
-	var err error
-	if first == "" {
-		aVal = 1
-	} else if first == "-" || first == "+" {
-		aVal, err = parseInt(first + "1")
-		if err != nil {
-			return 0, 0, err
-		}
-	} else {
-		aVal, err = parseInt(first)
-		if err != nil {
-			return 0, 0, err
-		}
-	}
-
-	bVal := 0
-	if len(split) > 1 && split[1] != "" {
-		bVal, err = parseInt(split[1])
-		if err != nil {
-			return 0, 0, err
-		}
-	}
-
-	return aVal, bVal, nil
-}
-
-// parsePHPInt mirrors PHP's is_numeric($s) followed by (int)$s for series parsing.
-func parsePHPInt(s string) (int, bool) {
-	trimmed := strings.Trim(s, " \t\n\r\x0b\f")
+func tryShortcuts(source string) ([]*SelectorNode, bool) {
+	trimmed := phpTrim(source)
 	if trimmed == "" {
-		return 0, false
+		return nil, false
 	}
-	if v, err := strconv.Atoi(trimmed); err == nil {
-		return v, true
-	}
-	// PHP is_numeric also accepts floats/exponents like "2.0" or "1e2" and truncates via (int).
-	if f, err := strconv.ParseFloat(trimmed, 64); err == nil {
-		// Reject NaN/Inf/underscores (Go's ParseFloat accepts underscores and inf/nan).
-		if strings.ContainsAny(trimmed, "_iInNaA") {
-			return 0, false
+
+	// An ASCII alphabetic namespace prefix: `([a-zA-Z]+)|`
+	namespace, rest := "", trimmed
+	if pipe := strings.IndexByte(trimmed, '|'); pipe >= 0 {
+		prefix := trimmed[:pipe]
+		if prefix == "" {
+			return nil, false
 		}
-		return int(f), true
+		if !isASCIIAlphaText(prefix) {
+			return nil, false
+		}
+		namespace, rest = prefix, trimmed[pipe+1:]
 	}
-	return 0, false
+
+	// ElementParser: `^([\w-]+|\*)$`
+	if rest == "*" || rest != "" && isWordOrHyphen(rest) {
+		return []*SelectorNode{newSelectorNode(&ElementNode{Namespace: namespace, Element: rest}, "")}, true
+	}
+
+	// ClassParser: `^([\w-]+|\*)?\.([\w-]+)$`
+	if dot := strings.IndexByte(rest, '.'); dot >= 0 {
+		elPart, clsPart := rest[:dot], rest[dot+1:]
+		if clsPart != "" && isWordOrHyphen(clsPart) && (elPart == "" || elPart == "*" || isWordOrHyphen(elPart)) {
+			return []*SelectorNode{newSelectorNode(&ClassNode{
+				Selector: &ElementNode{Namespace: namespace, Element: elPart},
+				Name:     clsPart,
+			}, "")}, true
+		}
+	}
+
+	// HashParser: `^([\w-]+|\*)?#([\w-]+)$`
+	if hash := strings.IndexByte(rest, '#'); hash >= 0 {
+		elPart, idPart := rest[:hash], rest[hash+1:]
+		if idPart != "" && isWordOrHyphen(idPart) && (elPart == "" || elPart == "*" || isWordOrHyphen(elPart)) {
+			return []*SelectorNode{newSelectorNode(&HashNode{
+				Selector: &ElementNode{Namespace: namespace, Element: elPart},
+				ID:       idPart,
+			}, "")}, true
+		}
+	}
+
+	return nil, false
 }
 
-func phpTrim(s string) string {
-	return strings.Trim(s, " \t\n\r\x00\x0b")
+func isASCIIAlphaText(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+func isWordOrHyphen(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || isASCIIDigit(c) || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+type parser struct {
+	limits          Limits
+	hasNestingDepth int
+	nestingDepth    int
+	parts           int
 }
 
 func (p *parser) countPart() error {
 	p.parts++
 	if p.parts > p.limits.MaxParts {
-		return limitError("CSS selectors cannot have more than %d simple selectors and combinators", p.limits.MaxParts)
+		return syntaxError("CSS selectors cannot have more than %d simple selectors and combinators.", p.limits.MaxParts)
 	}
 	return nil
 }
 
 func (p *parser) parseSelectorList(stream *tokenStream, isArgument bool) ([]*SelectorNode, error) {
-	if err := stream.skipWhitespace(); err != nil {
-		return nil, err
-	}
+	stream.skipWhitespace()
 	var selectors []*SelectorNode
 
 	for {
-		peek, err := stream.getPeek()
-		if err != nil {
-			return nil, err
-		}
+		peek := stream.peek()
 		if isArgument && peek.isDelimiter(")") {
 			break
 		}
@@ -160,23 +140,17 @@ func (p *parser) parseSelectorList(stream *tokenStream, isArgument bool) ([]*Sel
 			p.parts = 0
 		}
 
-		sel, err := p.parseSelectorNode(stream, isArgument, false)
+		selector, err := p.parseSelectorNode(stream, isArgument, false)
 		if err != nil {
 			return nil, err
 		}
-		selectors = append(selectors, sel)
+		selectors = append(selectors, selector)
 
-		peek, err = stream.getPeek()
-		if err != nil {
-			return nil, err
-		}
-		if peek.isDelimiter(",") {
-			if _, err := stream.getNext(); err != nil {
+		if stream.peek().isDelimiter(",") {
+			if _, err := stream.next(); err != nil {
 				return nil, err
 			}
-			if err := stream.skipWhitespace(); err != nil {
-				return nil, err
-			}
+			stream.skipWhitespace()
 		} else {
 			break
 		}
@@ -185,54 +159,46 @@ func (p *parser) parseSelectorList(stream *tokenStream, isArgument bool) ([]*Sel
 	return selectors, nil
 }
 
-func (p *parser) parseSelectorNode(stream *tokenStream, isArgument, insideRelativeSelector bool) (*SelectorNode, error) {
-	result, pseudoElement, err := p.parseSimpleSelector(stream, false, isArgument, insideRelativeSelector)
+// pseudoElementFound is `SyntaxErrorException::pseudoElementFound()`.
+func pseudoElementFound(pseudoElement, location string) error {
+	return syntaxError("Unexpected pseudo-element \"::%s\" found %s.", pseudoElement, location)
+}
+
+func (p *parser) parseSelectorNode(stream *tokenStream, isArgument, insideRelative bool) (*SelectorNode, error) {
+	result, pseudoElement, err := p.parseSimpleSelector(stream, false, isArgument, insideRelative)
 	if err != nil {
 		return nil, err
 	}
 
 	for {
-		if err := stream.skipWhitespace(); err != nil {
-			return nil, err
-		}
-		peek, err := stream.getPeek()
-		if err != nil {
-			return nil, err
-		}
-		if peek.isFileEnd() || peek.isDelimiter(",") || (isArgument && peek.isDelimiter(")")) {
+		stream.skipWhitespace()
+		peek := stream.peek()
+		if peek.isFileEnd() || peek.isDelimiter(",") || isArgument && peek.isDelimiter(")") {
 			break
 		}
-
 		if pseudoElement != "" {
-			return nil, syntaxError("got pseudo-element ::%s not at the end of a selector", pseudoElement)
+			return nil, pseudoElementFound(pseudoElement, "not at the end of a selector")
 		}
 
 		combinator := " "
 		if peek.isDelimiter("+", ">", "~") {
-			tok, err := stream.getNext()
+			token, err := stream.next()
 			if err != nil {
 				return nil, err
 			}
-			combinator = tok.Value
-			if err := stream.skipWhitespace(); err != nil {
-				return nil, err
-			}
+			combinator = token.Value
+			stream.skipWhitespace()
 		}
 
 		if err := p.countPart(); err != nil {
 			return nil, err
 		}
-
-		var nextSelector Node
-		nextSelector, pseudoElement, err = p.parseSimpleSelector(stream, false, isArgument, insideRelativeSelector)
+		nextSelector, nextPseudoElement, err := p.parseSimpleSelector(stream, false, isArgument, insideRelative)
 		if err != nil {
 			return nil, err
 		}
-		result = &CombinedSelectorNode{
-			Selector:    result,
-			Combinator:  combinator,
-			SubSelector: nextSelector,
-		}
+		pseudoElement = nextPseudoElement
+		result = &CombinedSelectorNode{Selector: result, Combinator: combinator, SubSelector: nextSelector}
 	}
 
 	return newSelectorNode(result, pseudoElement), nil
@@ -240,40 +206,27 @@ func (p *parser) parseSelectorNode(stream *tokenStream, isArgument, insideRelati
 
 func (p *parser) parseRelativeSelector(stream *tokenStream) ([]RelativeSelector, error) {
 	if p.hasNestingDepth >= p.limits.MaxHasNestingDepth {
-		return nil, limitError("got nested :has()")
+		return nil, syntaxError("Got too deeply nested :has().")
 	}
 	p.hasNestingDepth++
 	defer func() { p.hasNestingDepth-- }()
 
 	var arguments []RelativeSelector
 	for {
-		if err := stream.skipWhitespace(); err != nil {
-			return nil, err
-		}
-		peek, err := stream.getPeek()
-		if err != nil {
-			return nil, err
-		}
-
+		stream.skipWhitespace()
 		combinator := " "
-		if peek.isDelimiter("+", ">", "~") {
-			tok, err := stream.getNext()
+		if stream.peek().isDelimiter("+", ">", "~") {
+			token, err := stream.next()
 			if err != nil {
 				return nil, err
 			}
-			combinator = tok.Value
-			if err := stream.skipWhitespace(); err != nil {
-				return nil, err
-			}
-			peek, err = stream.getPeek()
-			if err != nil {
-				return nil, err
-			}
+			combinator = token.Value
+			stream.skipWhitespace()
 		}
 
-		if peek.isString() || peek.isNumber() {
-			tok, _ := stream.getNext()
-			return nil, syntaxError("expected an argument, but %s found", tok)
+		if peek := stream.peek(); peek.isString() || peek.isNumber() {
+			token, _ := stream.next()
+			return nil, syntaxError("Expected an argument, but %s found.", token)
 		}
 
 		selector, err := p.parseSelectorNode(stream, true, true)
@@ -281,63 +234,47 @@ func (p *parser) parseRelativeSelector(stream *tokenStream) ([]RelativeSelector,
 			return nil, err
 		}
 		if selector.PseudoElement != "" {
-			return nil, syntaxError("got pseudo-element ::%s inside :has()", selector.PseudoElement)
+			return nil, pseudoElementFound(selector.PseudoElement, "inside :has()")
 		}
 
-		arguments = append(arguments, RelativeSelector{
-			Combinator: combinator,
-			Selector:   selector,
-		})
+		arguments = append(arguments, RelativeSelector{Combinator: combinator, Selector: selector})
 
-		peek, err = stream.getPeek()
-		if err != nil {
+		if !stream.peek().isDelimiter(",") {
+			break
+		}
+		if _, err := stream.next(); err != nil {
 			return nil, err
 		}
-		if peek.isDelimiter(",") {
-			if _, err := stream.getNext(); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		break
 	}
 
-	next, err := stream.getNext()
+	next, err := stream.next()
 	if err != nil {
 		return nil, err
 	}
 	if !next.isDelimiter(")") {
-		return nil, syntaxError("expected \")\", but %s found", next)
+		return nil, syntaxError("Expected \")\", but %s found.", next)
 	}
-
 	return arguments, nil
 }
 
-func (p *parser) parseSimpleSelector(stream *tokenStream, insideNegation, isArgument, insideRelativeSelector bool) (Node, string, error) {
-	if err := stream.skipWhitespace(); err != nil {
-		return nil, "", err
-	}
+func (p *parser) parseSimpleSelector(stream *tokenStream, insideNegation, isArgument, insideRelative bool) (Node, string, error) {
+	stream.skipWhitespace()
 
-	selectorStart := len(stream.used)
-	var result Node
-	elem, err := p.parseElementNode(stream)
+	selectorStart := stream.usedLen()
+	result, err := p.parseElementNode(stream)
 	if err != nil {
 		return nil, "", err
 	}
-	result = elem
 	pseudoElement := ""
 
 	for {
-		peek, err := stream.getPeek()
-		if err != nil {
-			return nil, "", err
-		}
-		if peek.isWhitespace() || peek.isFileEnd() || peek.isDelimiter(",", "+", ">", "~") || (isArgument && peek.isDelimiter(")")) {
+		peek := stream.peek()
+		if peek.isWhitespace() || peek.isFileEnd() || peek.isDelimiter(",", "+", ">", "~") ||
+			isArgument && peek.isDelimiter(")") {
 			break
 		}
-
 		if pseudoElement != "" {
-			return nil, "", syntaxError("got pseudo-element ::%s not at the end of a selector", pseudoElement)
+			return nil, "", pseudoElementFound(pseudoElement, "not at the end of a selector")
 		}
 
 		if err := p.countPart(); err != nil {
@@ -346,191 +283,169 @@ func (p *parser) parseSimpleSelector(stream *tokenStream, insideNegation, isArgu
 
 		switch {
 		case peek.isHash():
-			tok, err := stream.getNext()
+			token, err := stream.next()
 			if err != nil {
 				return nil, "", err
 			}
-			result = &HashNode{Selector: result, ID: tok.Value}
-
+			result = &HashNode{Selector: result, ID: token.Value}
 		case peek.isDelimiter("."):
-			if _, err := stream.getNext(); err != nil {
+			if _, err := stream.next(); err != nil {
 				return nil, "", err
 			}
-			ident, err := stream.getNextIdentifier()
+			className, err := stream.nextIdentifier()
 			if err != nil {
 				return nil, "", err
 			}
-			result = &ClassNode{Selector: result, Name: ident}
-
+			result = &ClassNode{Selector: result, Name: className}
 		case peek.isDelimiter("["):
-			if _, err := stream.getNext(); err != nil {
+			if _, err := stream.next(); err != nil {
 				return nil, "", err
 			}
-			attr, err := p.parseAttributeNode(result, stream)
-			if err != nil {
+			if result, err = p.parseAttributeNode(result, stream); err != nil {
 				return nil, "", err
 			}
-			result = attr
-
 		case peek.isDelimiter(":"):
-			if _, err := stream.getNext(); err != nil {
+			if _, err := stream.next(); err != nil {
 				return nil, "", err
 			}
-			nextPeek, err := stream.getPeek()
-			if err != nil {
-				return nil, "", err
-			}
-			if nextPeek.isDelimiter(":") {
-				if _, err := stream.getNext(); err != nil {
+			if stream.peek().isDelimiter(":") {
+				if _, err := stream.next(); err != nil {
 					return nil, "", err
 				}
-				pseudoElement, err = stream.getNextIdentifier()
-				if err != nil {
+				if pseudoElement, err = stream.nextIdentifier(); err != nil {
 					return nil, "", err
 				}
 				continue
 			}
 
-			ident, err := stream.getNextIdentifier()
+			identifier, err := stream.nextIdentifier()
 			if err != nil {
 				return nil, "", err
 			}
-			lowerIdent := strings.ToLower(ident)
-			if lowerIdent == "first-line" || lowerIdent == "first-letter" || lowerIdent == "before" || lowerIdent == "after" {
-				pseudoElement = ident
+			// PHP reads the name of a pseudo-class without regard to the case of its ASCII letters.
+			lower := asciiLowercase(identifier)
+			switch lower {
+			case "first-line", "first-letter", "before", "after":
+				pseudoElement = identifier
 				continue
 			}
 
-			nextPeek, err = stream.getPeek()
-			if err != nil {
-				return nil, "", err
-			}
-			if !nextPeek.isDelimiter("(") {
-				pn := newPseudoNode(result, ident)
-				result = pn
-				if _, isElem := pn.Selector.(*ElementNode); isElem && pn.String() == "Pseudo[Element[*]:scope]" {
-					used := len(stream.used)
-					prevSeparators := []string{","}
-					if insideRelativeSelector {
-						prevSeparators = []string{",", "(", ">", "+", "~"}
-					}
-					valid := used == 2 ||
-						(used == 3 && stream.used[0].isWhitespace()) ||
-						(used >= 3 && stream.used[used-3].isDelimiter(prevSeparators...)) ||
-						(used >= 4 && stream.used[used-3].isWhitespace() && stream.used[used-4].isDelimiter(prevSeparators...))
-					if !valid {
-						return nil, "", syntaxError("the :scope pseudo-class must be at the start of a selector")
+			if !stream.peek().isDelimiter("(") {
+				node := newPseudoNode(result, identifier)
+				if isPlainScope(node) {
+					// `:scope` stands for the context the selector is read from, so it has to
+					// be the first thing of the selector.
+					used := stream.usedLen()
+					if !scopeAtStart(stream, used, insideRelative) {
+						return nil, "", syntaxError("Got immediate child pseudo-element \":scope\" not at the start of a selector")
 					}
 				}
+				result = node
 				continue
 			}
 
-			// Consume '('
-			if _, err := stream.getNext(); err != nil {
+			if _, err := stream.next(); err != nil { // consume '('
 				return nil, "", err
 			}
-			if err := stream.skipWhitespace(); err != nil {
-				return nil, "", err
-			}
+			stream.skipWhitespace()
 
-			switch lowerIdent {
+			switch lower {
 			case "not":
 				if insideNegation {
-					return nil, "", syntaxError("got nested :not()")
+					return nil, "", syntaxError("Got nested :not().")
 				}
-				arg, argPseudo, err := p.parseSimpleSelector(stream, true, true, false)
+				argument, argPseudoElement, err := p.parseSimpleSelector(stream, true, true, false)
 				if err != nil {
 					return nil, "", err
 				}
-				next, err := stream.getNext()
+				next, err := stream.next()
 				if err != nil {
 					return nil, "", err
 				}
-				if argPseudo != "" {
-					return nil, "", syntaxError("got pseudo-element ::%s inside :not()", argPseudo)
+				if argPseudoElement != "" {
+					return nil, "", pseudoElementFound(argPseudoElement, "inside :not()")
 				}
 				if !next.isDelimiter(")") {
-					return nil, "", syntaxError("expected \")\", but %s found", next)
+					return nil, "", syntaxError("Expected \")\", but %s found.", next)
 				}
-				result = &NegationNode{Selector: result, SubSelector: arg}
-
-			case "is":
-				selectors, err := p.parseNestedSelectorList(stream, "is")
+				result = &NegationNode{Selector: result, SubSelector: argument}
+			case "is", "where":
+				selectors, err := p.parseNestedSelectorList(stream, identifier)
 				if err != nil {
 					return nil, "", err
 				}
-				next, err := stream.getNext()
-				if err != nil {
-					return nil, "", err
-				}
-				if !next.isDelimiter(")") {
-					return nil, "", syntaxError("expected \")\", but %s found", next)
-				}
-				result = &MatchingNode{Selector: result, Arguments: selectors}
-
-			case "where":
-				selectors, err := p.parseNestedSelectorList(stream, "where")
-				if err != nil {
-					return nil, "", err
-				}
-				next, err := stream.getNext()
+				next, err := stream.next()
 				if err != nil {
 					return nil, "", err
 				}
 				if !next.isDelimiter(")") {
-					return nil, "", syntaxError("expected \")\", but %s found", next)
+					return nil, "", syntaxError("Expected \")\", but %s found.", next)
 				}
-				result = &SpecificityAdjustmentNode{Selector: result, Arguments: selectors}
-
+				if lower == "is" {
+					result = &MatchingNode{Selector: result, Arguments: selectors}
+				} else {
+					result = &SpecificityAdjustmentNode{Selector: result, Arguments: selectors}
+				}
 			case "has":
-				args, err := p.parseRelativeSelector(stream)
+				relArgs, err := p.parseRelativeSelector(stream)
 				if err != nil {
 					return nil, "", err
 				}
-				result = &RelationNode{Selector: result, Arguments: args}
-
+				result = &RelationNode{Selector: result, Arguments: relArgs}
 			default:
-				var args []Token
-				var lastTok Token
+				var arguments []Token
+				var closing Token
 				for {
-					if err := stream.skipWhitespace(); err != nil {
-						return nil, "", err
-					}
-					next, err := stream.getNext()
+					stream.skipWhitespace()
+					next, err := stream.next()
 					if err != nil {
 						return nil, "", err
 					}
-					lastTok = next
 					if next.isIdentifier() || next.isString() || next.isNumber() || next.isDelimiter("+", "-") {
-						args = append(args, next)
+						arguments = append(arguments, next)
 					} else if next.isDelimiter(")") {
+						closing = next
 						break
 					} else {
-						return nil, "", syntaxError("expected an argument, but %s found", next)
+						return nil, "", syntaxError("Expected an argument, but %s found.", next)
 					}
 				}
-				if len(args) == 0 {
-					return nil, "", syntaxError("expected at least one argument, but %s found", lastTok)
+				if len(arguments) == 0 {
+					return nil, "", syntaxError("Expected at least one argument, but %s found.", closing)
 				}
-				result = newFunctionNode(result, ident, args)
+				result = newFunctionNode(result, identifier, arguments)
 			}
-
 		default:
-			return nil, "", syntaxError("expected selector, but %s found", peek)
+			return nil, "", syntaxError("Expected selector, but %s found.", peek)
 		}
 	}
 
-	if len(stream.used) == selectorStart {
-		peek, _ := stream.getPeek()
-		return nil, "", syntaxError("expected selector, but %s found", peek)
+	if stream.usedLen() == selectorStart {
+		return nil, "", syntaxError("Expected selector, but %s found.", stream.peek())
 	}
 
 	return result, pseudoElement, nil
 }
 
-func (p *parser) parseNestedSelectorList(stream *tokenStream, ident string) ([]*SelectorNode, error) {
+// scopeAtStart tells whether the `:scope` just read is at the start of the selector: the second
+// token of the stream, or after whitespace that follows a comma, or inside `:has()` after one of
+// its separators.
+func scopeAtStart(stream *tokenStream, used int, insideRelative bool) bool {
+	separators := []string{","}
+	if insideRelative {
+		separators = []string{",", "(", ">", "+", "~"}
+	}
+	isSeparator := func(token Token, ok bool) bool { return ok && token.isDelimiter(separators...) }
+	isWhitespace := func(token Token, ok bool) bool { return ok && token.isWhitespace() }
+	return used == 2 ||
+		used == 3 && isWhitespace(stream.usedAt(0)) ||
+		used >= 3 && isSeparator(stream.usedAt(used-3)) ||
+		used >= 4 && isWhitespace(stream.usedAt(used-3)) && isSeparator(stream.usedAt(used-4))
+}
+
+func (p *parser) parseNestedSelectorList(stream *tokenStream, identifier string) ([]*SelectorNode, error) {
 	if p.nestingDepth >= p.limits.MaxNestingDepth {
-		return nil, limitError("got too deeply nested :%s()", ident)
+		return nil, syntaxError("Got too deeply nested :%s().", identifier)
 	}
 	p.nestingDepth++
 	selectors, err := p.parseSelectorList(stream, true)
@@ -538,203 +453,239 @@ func (p *parser) parseNestedSelectorList(stream *tokenStream, ident string) ([]*
 	if err != nil {
 		return nil, err
 	}
-
-	// Forgiving selector list: drop selectors with pseudo-elements.
-	filtered := make([]*SelectorNode, 0, len(selectors))
-	for _, sel := range selectors {
-		if sel.PseudoElement == "" {
-			filtered = append(filtered, sel)
+	kept := selectors[:0]
+	for _, selector := range selectors {
+		if selector.PseudoElement == "" {
+			kept = append(kept, selector)
 		}
 	}
-	return filtered, nil
+	return kept, nil
 }
 
-func (p *parser) parseElementNode(stream *tokenStream) (*ElementNode, error) {
-	peek, err := stream.getPeek()
-	if err != nil {
+func (p *parser) parseElementNode(stream *tokenStream) (Node, error) {
+	peek := stream.peek()
+	if !peek.isIdentifier() && !peek.isDelimiter("*") {
+		return &ElementNode{}, nil
+	}
+	if err := p.countPart(); err != nil {
 		return nil, err
 	}
-
-	var namespace, element string
-	if peek.isIdentifier() || peek.isDelimiter("*") {
-		if err := p.countPart(); err != nil {
-			return nil, err
-		}
-		if peek.isIdentifier() {
-			tok, err := stream.getNext()
-			if err != nil {
-				return nil, err
-			}
-			namespace = tok.Value
-		} else {
-			if _, err := stream.getNext(); err != nil {
-				return nil, err
-			}
-		}
-
-		nextPeek, err := stream.getPeek()
+	first := ""
+	if peek.isIdentifier() {
+		token, err := stream.next()
 		if err != nil {
 			return nil, err
 		}
-		if nextPeek.isDelimiter("|") {
-			if _, err := stream.getNext(); err != nil {
-				return nil, err
-			}
-			el, _, err := stream.getNextIdentifierOrStar()
-			if err != nil {
-				return nil, err
-			}
-			element = el
-		} else {
-			element = namespace
-			namespace = ""
-		}
-	}
-
-	return &ElementNode{Namespace: namespace, Element: element}, nil
-}
-
-func (p *parser) parseAttributeNode(selector Node, stream *tokenStream) (*AttributeNode, error) {
-	if err := stream.skipWhitespace(); err != nil {
-		return nil, err
-	}
-	attribute, hasAttr, err := stream.getNextIdentifierOrStar()
-	if err != nil {
+		first = token.Value
+	} else if _, err := stream.next(); err != nil {
 		return nil, err
 	}
 
-	peek, err := stream.getPeek()
-	if err != nil {
-		return nil, err
-	}
-	if !hasAttr && !peek.isDelimiter("|") {
-		return nil, syntaxError("expected \"|\", but %s found", peek)
-	}
-
-	var namespace, operator string
-	if peek.isDelimiter("|") {
-		if _, err := stream.getNext(); err != nil {
+	if stream.peek().isDelimiter("|") {
+		if _, err := stream.next(); err != nil {
 			return nil, err
 		}
-		nextPeek, err := stream.getPeek()
+		element, hasElement, err := stream.nextIdentifierOrStar()
 		if err != nil {
 			return nil, err
 		}
-		if nextPeek.isDelimiter("=") {
-			namespace = ""
-			if _, err := stream.getNext(); err != nil {
+		if !hasElement {
+			element = ""
+		}
+		return &ElementNode{Namespace: first, Element: element}, nil
+	}
+	return &ElementNode{Element: first}, nil
+}
+
+func (p *parser) parseAttributeNode(selector Node, stream *tokenStream) (Node, error) {
+	stream.skipWhitespace()
+	attribute, hasAttribute, err := stream.nextIdentifierOrStar()
+	if err != nil {
+		return nil, err
+	}
+	if !hasAttribute && !stream.peek().isDelimiter("|") {
+		return nil, syntaxError("Expected \"|\", but %s found.", stream.peek())
+	}
+
+	namespace, operator := "", ""
+	if stream.peek().isDelimiter("|") {
+		if _, err := stream.next(); err != nil {
+			return nil, err
+		}
+		if stream.peek().isDelimiter("=") {
+			if _, err := stream.next(); err != nil {
 				return nil, err
 			}
 			operator = "|="
 		} else {
 			namespace = attribute
-			attribute, err = stream.getNextIdentifier()
-			if err != nil {
+			if attribute, err = stream.nextIdentifier(); err != nil {
 				return nil, err
 			}
+			hasAttribute = true
 		}
 	}
 
 	if operator == "" {
-		if err := stream.skipWhitespace(); err != nil {
-			return nil, err
-		}
-		next, err := stream.getNext()
+		stream.skipWhitespace()
+		next, err := stream.next()
 		if err != nil {
 			return nil, err
 		}
-		if next.isDelimiter("]") {
-			return &AttributeNode{
-				Selector:  selector,
-				Namespace: namespace,
-				Attribute: attribute,
-				Operator:  "exists",
-			}, nil
-		}
-		if next.isDelimiter("=") {
+		switch {
+		case next.isDelimiter("]"):
+			return &AttributeNode{Selector: selector, Namespace: namespace, Attribute: attribute, Operator: "exists"}, nil
+		case next.isDelimiter("="):
 			operator = "="
-		} else if next.isDelimiter("^", "$", "*", "~", "|", "!") {
-			nextPeek, err := stream.getPeek()
-			if err != nil {
+		case next.isDelimiter("^", "$", "*", "~", "|", "!") && stream.peek().isDelimiter("="):
+			if _, err := stream.next(); err != nil {
 				return nil, err
-			}
-			if !nextPeek.isDelimiter("=") {
-				return nil, syntaxError("expected operator, but %s found", next)
 			}
 			operator = next.Value + "="
-			if _, err := stream.getNext(); err != nil {
-				return nil, err
-			}
-		} else {
-			return nil, syntaxError("expected operator, but %s found", next)
+		default:
+			return nil, syntaxError("Expected operator, but %s found.", next)
 		}
 	}
 
-	if err := stream.skipWhitespace(); err != nil {
-		return nil, err
-	}
-	valTok, err := stream.getNext()
+	stream.skipWhitespace()
+	valueToken, err := stream.next()
 	if err != nil {
 		return nil, err
 	}
-	if valTok.isNumber() {
-		valTok = Token{Type: TokenString, Value: valTok.Value, Position: valTok.Position}
-	}
-	if !valTok.isIdentifier() && !valTok.isString() {
-		return nil, syntaxError("expected string or identifier, but %s found", valTok)
+	if !valueToken.isIdentifier() && !valueToken.isString() && !valueToken.isNumber() {
+		return nil, syntaxError("Expected string or identifier, but %s found.", valueToken)
 	}
 
-	if err := stream.skipWhitespace(); err != nil {
-		return nil, err
-	}
-	closeTok, err := stream.getNext()
+	stream.skipWhitespace()
+	next, err := stream.next()
 	if err != nil {
 		return nil, err
 	}
-	if !closeTok.isDelimiter("]") {
-		return nil, syntaxError("expected \"]\", but %s found", closeTok)
+	if !next.isDelimiter("]") {
+		return nil, syntaxError("Expected \"]\", but %s found.", next)
 	}
 
-	return &AttributeNode{
-		Selector:  selector,
-		Namespace: namespace,
-		Attribute: attribute,
-		Operator:  operator,
-		Value:     valTok.Value,
-		HasValue:  true,
-	}, nil
+	// `[*|=x]` names no attribute. PHP builds the node with a null name and stops with a
+	// `TypeError`; the port reports the missing name where PHP builds the node.
+	if !hasAttribute {
+		return nil, syntaxError("An attribute selector with \"|=\" needs an attribute name.")
+	}
+
+	return &AttributeNode{Selector: selector, Namespace: namespace, Attribute: attribute, Operator: operator, Value: valueToken.Value, HasValue: true}, nil
 }
 
-// Shortcut parsers matching Symfony's Parser\Shortcut\* classes.
-var (
-	shortcutElementRe = regexp.MustCompile(`(?i)^(?:([a-z]+)\|)?([a-z0-9_-]+|\*)$`)
-	shortcutClassRe   = regexp.MustCompile(`(?i)^(?:([a-z]+)\|)?([a-z0-9_-]+|\*)?\.([a-z0-9_-]+)$`)
-	shortcutHashRe    = regexp.MustCompile(`(?i)^(?:([a-z]+)\|)?([a-z0-9_-]+|\*)?#([a-z0-9_-]+)$`)
-)
+// ParseSeries parses the `An+B` series argument of `:nth-child()` and the like, matching
+// `Parser::parseSeries()`.
+func ParseSeries(tokens []Token) (int64, int64, error) {
+	return parseSeries(tokens)
+}
 
-func parseShortcut(source string) []*SelectorNode {
-	// EmptyStringParser
-	if source == "" {
-		return []*SelectorNode{newSelectorNode(&ElementNode{Element: "*"}, "")}
+func parseSeries(tokens []Token) (int64, int64, error) {
+	for _, token := range tokens {
+		if token.isString() {
+			return 0, 0, syntaxError("String not allowed as function argument.")
+		}
 	}
-	trimmed := phpTrim(source)
-	// ElementParser
-	if m := shortcutElementRe.FindStringSubmatch(trimmed); m != nil {
-		return []*SelectorNode{newSelectorNode(&ElementNode{Namespace: m[1], Element: m[2]}, "")}
+
+	var joined strings.Builder
+	for _, token := range tokens {
+		joined.WriteString(token.Value)
 	}
-	// ClassParser
-	if m := shortcutClassRe.FindStringSubmatch(trimmed); m != nil {
-		return []*SelectorNode{newSelectorNode(&ClassNode{
-			Selector: &ElementNode{Namespace: m[1], Element: m[2]},
-			Name:     m[3],
-		}, "")}
+	joinedText := asciiLowercase(phpTrim(joined.String()))
+
+	parseInt := func(s string) (int64, error) {
+		value, ok := phpNumericInt(s)
+		if !ok {
+			return 0, syntaxError("String not allowed as function argument.")
+		}
+		return value, nil
 	}
-	// HashParser
-	if m := shortcutHashRe.FindStringSubmatch(trimmed); m != nil {
-		return []*SelectorNode{newSelectorNode(&HashNode{
-			Selector: &ElementNode{Namespace: m[1], Element: m[2]},
-			ID:       m[3],
-		}, "")}
+
+	switch joinedText {
+	case "odd":
+		return 2, 1, nil
+	case "even":
+		return 2, 0, nil
+	case "n":
+		return 1, 0, nil
 	}
-	return nil
+	if !strings.Contains(joinedText, "n") {
+		n, err := parseInt(joinedText)
+		if err != nil {
+			return 0, 0, err
+		}
+		return 0, n, nil
+	}
+
+	// PHP `explode('n', $joined)`: the first two pieces, so the text before the first `n` and
+	// the text between the first and the second `n`.
+	pieces := strings.Split(joinedText, "n")
+	first, second := pieces[0], ""
+	if len(pieces) > 1 {
+		second = pieces[1]
+	}
+
+	var a int64
+	var err error
+	switch first {
+	case "":
+		a = 1
+	case "-", "+":
+		if a, err = parseInt(first + "1"); err != nil {
+			return 0, 0, err
+		}
+	default:
+		if a, err = parseInt(first); err != nil {
+			return 0, 0, err
+		}
+	}
+
+	b := int64(0)
+	if second != "" {
+		if b, err = parseInt(second); err != nil {
+			return 0, 0, err
+		}
+	}
+	return a, b, nil
+}
+
+// asciiEqualFold tells whether two strings are equal without regard to the case of their ASCII
+// letters, as PHP's `strcasecmp()` compares them.
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if x >= 'A' && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if y >= 'A' && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLowercase(s string) string {
+	hasUpper := false
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'A' && c <= 'Z' {
+			hasUpper = true
+			break
+		}
+	}
+	if !hasUpper {
+		return s
+	}
+	out := []byte(s)
+	for i, c := range out {
+		if c >= 'A' && c <= 'Z' {
+			out[i] = c - 'A' + 'a'
+		}
+	}
+	return string(out)
 }

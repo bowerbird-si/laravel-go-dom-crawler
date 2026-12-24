@@ -5,16 +5,50 @@ package cssselector
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 )
 
 const disablingFieldsetXPath = "count(ancestor::fieldset[@disabled]) > count(ancestor-or-self::legend[not(preceding-sibling::legend)][parent::fieldset[@disabled]])"
 
-var (
-	safeNameRe       = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]*$`)
-	positionOrLastRe = regexp.MustCompile(`\b(?:position|last)\(\)`)
-)
+// isSafeName tells whether Symfony's `Translator::isSafeName()` accepts name,
+// `~^[a-zA-Z_][a-zA-Z0-9_.-]*$~`: a name XPath reads as it is. In PCRE `$` also matches before a
+// final newline, so `div\n` passes.
+func isSafeName(name string) bool {
+	name = strings.TrimSuffix(name, "\n")
+	if name == "" {
+		return false
+	}
+	if c := name[0]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_') {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		if c := name[i]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// hasPositionOrLast tells whether a condition reads `position()` or `last()` outside a longer
+// name.
+func hasPositionOrLast(cond string) bool {
+	for _, needle := range []string{"position()", "last()"} {
+		from := 0
+		for {
+			idx := strings.Index(cond[from:], needle)
+			if idx < 0 {
+				break
+			}
+			idx += from
+			prevIsWord := idx > 0 && (cond[idx-1] >= 'a' && cond[idx-1] <= 'z' || cond[idx-1] >= 'A' && cond[idx-1] <= 'Z' || cond[idx-1] >= '0' && cond[idx-1] <= '9' || cond[idx-1] == '_')
+			if !prevIsWord {
+				return true
+			}
+			from = idx + len(needle)
+		}
+	}
+	return false
+}
 
 type translator struct {
 	html   bool
@@ -26,23 +60,15 @@ func newTranslator(html bool, limits Limits) *translator {
 }
 
 func (t *translator) cssToXPath(cssExpr, prefix string) (string, error) {
-	if len(cssExpr) > t.limits.MaxSelectorBytes {
-		return "", limitError("selector length %d exceeds limit %d", len(cssExpr), t.limits.MaxSelectorBytes)
-	}
-
-	selectors := parseShortcut(cssExpr)
-	if selectors == nil {
-		var err error
-		selectors, err = newParser(t.limits).parse(cssExpr)
-		if err != nil {
-			return "", err
-		}
+	selectors, err := parseSelectors(cssExpr, t.limits)
+	if err != nil {
+		return "", err
 	}
 
 	results := make([]string, len(selectors))
 	for i, sel := range selectors {
 		if sel.PseudoElement != "" {
-			return "", expressionError("pseudo-elements are not supported")
+			return "", expressionError("Pseudo-elements are not supported.")
 		}
 		expr, err := t.nodeToXPath(sel)
 		if err != nil {
@@ -81,26 +107,24 @@ func (t *translator) nodeToXPath(node Node) (*xpathExpr, error) {
 	case *RelationNode:
 		return t.translateRelation(n)
 	default:
-		return nil, expressionError("node %q not supported", node.NodeName())
+		return nil, expressionError("Node \"%s\" not supported.", node.NodeName())
 	}
 }
 
 func (t *translator) translateElement(node *ElementNode) *xpathExpr {
-	element := node.Element
-	if element != "" && t.html {
-		element = strings.ToLower(element)
-	}
-
-	safe := true
-	if element != "" {
-		safe = safeNameRe.MatchString(element)
-	} else {
-		element = "*"
+	// PHP tests the name with `if ($element)`, so an empty name and "0" mean any element.
+	element, safe := "*", true
+	if name := node.Element; name != "" && name != "0" {
+		element = name
+		if t.html {
+			element = asciiLowercase(element)
+		}
+		safe = isSafeName(element)
 	}
 
 	if node.Namespace != "" {
 		element = node.Namespace + ":" + element
-		safe = safe && safeNameRe.MatchString(node.Namespace)
+		safe = safe && isSafeName(node.Namespace)
 	}
 
 	if !safe && element != "*" {
@@ -127,13 +151,13 @@ func (t *translator) translateHash(node *HashNode) (*xpathExpr, error) {
 
 func (t *translator) translateAttribute(node *AttributeNode) (*xpathExpr, error) {
 	name := node.Attribute
-	safe := safeNameRe.MatchString(name)
+	safe := isSafeName(name)
 	if t.html {
-		name = strings.ToLower(name)
+		name = asciiLowercase(name)
 	}
 	if node.Namespace != "" {
 		name = node.Namespace + ":" + name
-		safe = safe && safeNameRe.MatchString(node.Namespace)
+		safe = safe && isSafeName(node.Namespace)
 	}
 
 	attr := "@" + name
@@ -182,7 +206,7 @@ func (t *translator) addAttributeMatching(xpath *xpathExpr, operator, attribute,
 		}
 		return xpath.addCondition(fmt.Sprintf("%s != %s", attribute, XPathLiteral(value))), nil
 	default:
-		return nil, expressionError("attribute matcher operator %q not supported", operator)
+		return nil, expressionError("Attribute matcher operator \"%s\" not supported.", operator)
 	}
 }
 
@@ -195,6 +219,8 @@ func (t *translator) translatePseudo(node *PseudoNode) (*xpathExpr, error) {
 }
 
 func (t *translator) addPseudoClass(xpath *xpathExpr, pseudoClass string) (*xpathExpr, error) {
+	// PHP reads the name of a pseudo-class without regard to the case of its ASCII letters.
+	pseudoClass = asciiLowercase(pseudoClass)
 	if t.html {
 		switch pseudoClass {
 		case "checked":
@@ -227,12 +253,12 @@ func (t *translator) addPseudoClass(xpath *xpathExpr, pseudoClass string) (*xpat
 		return xpath.addStarPrefix().addNameTest().addCondition("position() = last()"), nil
 	case "first-of-type":
 		if xpath.element == "*" {
-			return nil, expressionError("\"*:first-of-type\" is not implemented")
+			return nil, expressionError("\"*:first-of-type\" is not implemented.")
 		}
 		return xpath.addStarPrefix().addCondition("position() = 1"), nil
 	case "last-of-type":
 		if xpath.element == "*" {
-			return nil, expressionError("\"*:last-of-type\" is not implemented")
+			return nil, expressionError("\"*:last-of-type\" is not implemented.")
 		}
 		return xpath.addStarPrefix().addCondition("position() = last()"), nil
 	case "only-child":
@@ -243,7 +269,7 @@ func (t *translator) addPseudoClass(xpath *xpathExpr, pseudoClass string) (*xpat
 	case "empty":
 		return xpath.addCondition("not(*) and not(string-length())"), nil
 	default:
-		return nil, expressionError("pseudo-class %q not supported", pseudoClass)
+		return nil, expressionError("Pseudo-class \"%s\" not supported.", pseudoClass)
 	}
 }
 
@@ -263,43 +289,48 @@ func (t *translator) addFunction(xpath *xpathExpr, fn *FunctionNode) (*xpathExpr
 		return t.translateNthChild(xpath, fn, true, true)
 	case "nth-of-type":
 		if xpath.element == "*" {
-			return nil, expressionError("\"*:nth-of-type()\" is not implemented")
+			return nil, expressionError("\"*:nth-of-type()\" is not implemented.")
 		}
 		return t.translateNthChild(xpath, fn, false, false)
 	case "nth-last-of-type":
 		if xpath.element == "*" {
-			return nil, expressionError("\"*:nth-last-of-type()\" is not implemented")
+			return nil, expressionError("\"*:nth-last-of-type()\" is not implemented.")
 		}
 		return t.translateNthChild(xpath, fn, true, false)
 	case "contains":
 		for _, tok := range fn.Arguments {
 			if !tok.isString() && !tok.isIdentifier() {
-				return nil, expressionError("expected a single string or identifier for :contains()")
+				return nil, unexpectedFunctionArgument("contains", fn.Arguments)
 			}
 		}
 		return xpath.addCondition(fmt.Sprintf("contains(string(.), %s)", XPathLiteral(fn.Arguments[0].Value))), nil
 	case "lang":
 		for _, tok := range fn.Arguments {
 			if !tok.isString() && !tok.isIdentifier() {
-				return nil, expressionError("expected a single string or identifier for :lang()")
+				return nil, unexpectedFunctionArgument("lang", fn.Arguments)
 			}
 		}
 		if t.html {
 			return xpath.addCondition(fmt.Sprintf(
 				"ancestor-or-self::*[@lang][1][starts-with(concat(translate(@lang, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '-'), %s)]",
-				XPathLiteral(strings.ToLower(fn.Arguments[0].Value)+"-"),
+				XPathLiteral(asciiLowercase(fn.Arguments[0].Value)+"-"),
 			)), nil
 		}
 		return xpath.addCondition(fmt.Sprintf("lang(%s)", XPathLiteral(fn.Arguments[0].Value))), nil
 	default:
-		return nil, expressionError("function %q not supported", fn.Name)
+		// `FunctionNode` keeps its name lowercased, and the error quotes that.
+		return nil, expressionError("Function \"%s\" not supported.", fn.Name)
 	}
 }
 
 func (t *translator) translateNthChild(xpath *xpathExpr, fn *FunctionNode, last, addNameTest bool) (*xpathExpr, error) {
-	a, b, err := ParseSeries(fn.Arguments)
+	a, b, err := parseSeries(fn.Arguments)
 	if err != nil {
-		return nil, expressionError("invalid series: %v", err)
+		joined := make([]string, len(fn.Arguments))
+		for i, token := range fn.Arguments {
+			joined[i] = token.String()
+		}
+		return nil, expressionError("Invalid series: \"%s\".", strings.Join(joined, "\", \""))
 	}
 
 	xpath.addStarPrefix()
@@ -309,7 +340,7 @@ func (t *translator) translateNthChild(xpath *xpathExpr, fn *FunctionNode, last,
 
 	if a == 0 {
 		if last {
-			return xpath.addCondition(fmt.Sprintf("position() = last() - %d", b-1)), nil
+			return xpath.addCondition("position() = last() - " + phpDecrement(b).String()), nil
 		}
 		return xpath.addCondition(fmt.Sprintf("position() = %d", b)), nil
 	}
@@ -323,20 +354,31 @@ func (t *translator) translateNthChild(xpath *xpathExpr, fn *FunctionNode, last,
 	}
 
 	expr := "position()"
+	value := phpNumber{integer: b}
 	if last {
 		expr = "last() - " + expr
-		b--
+		value = phpDecrementValue(value)
 	}
-	if b != 0 {
-		expr = fmt.Sprintf("%s - %d", expr, b)
+	if !value.isZero() {
+		expr += " - " + value.String()
 	}
 
-	conditions := []string{fmt.Sprintf("%s %s 0", expr, sign)}
+	conditions := []string{expr + " " + sign + " 0"}
 	if a != 1 && a != -1 {
 		conditions = append(conditions, fmt.Sprintf("(%s) mod %d = 0", expr, a))
 	}
 
 	return xpath.addCondition(strings.Join(conditions, " and ")), nil
+}
+
+// unexpectedFunctionArgument is the `ExpressionErrorException` for a `:contains()` or `:lang()`
+// argument of the wrong token type.
+func unexpectedFunctionArgument(function string, arguments []Token) error {
+	joined := make([]string, len(arguments))
+	for i, token := range arguments {
+		joined[i] = token.String()
+	}
+	return expressionError("Expected a single string or identifier for :%s(), got %s", function, strings.Join(joined, ", "))
 }
 
 func (t *translator) addCombination(combiner string, left, right Node) (*xpathExpr, error) {
@@ -359,14 +401,14 @@ func (t *translator) combineXPath(combiner string, lx, rx *xpathExpr) (*xpathExp
 		return lx.join("/", rx), nil
 	case "+":
 		rx = normalizeAdjacentPositions(rx)
-		if positionOrLastRe.MatchString(rx.getCondition()) {
+		if hasPositionOrLast(rx.getCondition()) {
 			return lx.join("/following-sibling::", rx).addNameTest().addCondition("position() = 1"), nil
 		}
 		return lx.join("/following-sibling::*[1]/self::", rx), nil
 	case "~":
 		return lx.join("/following-sibling::", normalizeAdjacentPositions(rx)), nil
 	default:
-		return nil, expressionError("combiner %q not supported", combiner)
+		return nil, expressionError("Combiner \"%s\" not supported.", combiner)
 	}
 }
 
@@ -378,14 +420,14 @@ func (t *translator) combineRelativeXPath(combiner string, lx, rx *xpathExpr) (*
 		return lx.join("./", rx), nil
 	case "+":
 		rx = normalizeAdjacentPositions(rx)
-		if positionOrLastRe.MatchString(rx.getCondition()) {
+		if hasPositionOrLast(rx.getCondition()) {
 			return lx.join("following-sibling::", rx).addNameTest().addCondition("position() = 1"), nil
 		}
 		return lx.join("following-sibling::*[1]/self::", rx), nil
 	case "~":
 		return lx.join("following-sibling::", normalizeAdjacentPositions(rx)), nil
 	default:
-		return nil, expressionError("combiner %q not supported", combiner)
+		return nil, expressionError("Combiner \"%s\" not supported.", combiner)
 	}
 }
 
@@ -544,7 +586,7 @@ func (t *translator) combinedSelectorCondition(node *CombinedSelectorNode, elem 
 				open, closeStr = "preceding-sibling::*[1]", ""
 			}
 		default:
-			return "", expressionError("combiner %q not supported", step.Combinator)
+			return "", expressionError("Combiner \"%s\" not supported.", step.Combinator)
 		}
 
 		if conditions[i] != "" {
@@ -617,7 +659,7 @@ func (t *translator) relativeToXPath(combiner string, node Node) (*xpathExpr, er
 		}
 		return t.combineXPath(cn.Combinator, lx, rx)
 	}
-	if combiner == " " && node.String() == "Pseudo[Element[*]:scope]" {
+	if combiner == " " && isPlainScope(node) {
 		return newXPathExpr("", "self::*", "", false), nil
 	}
 	rx, err := t.nodeToXPath(node)
@@ -625,6 +667,17 @@ func (t *translator) relativeToXPath(combiner string, node Node) (*xpathExpr, er
 		return nil, err
 	}
 	return t.combineRelativeXPath(combiner, newXPathExpr("", "", "", false), rx)
+}
+
+// isPlainScope tells whether the node is `:scope` alone: the pseudo-class on an element node
+// that names neither a namespace nor an element.
+func isPlainScope(node Node) bool {
+	pseudo, ok := node.(*PseudoNode)
+	if !ok || !asciiEqualFold(pseudo.Identifier, "scope") {
+		return false
+	}
+	element, ok := pseudo.Selector.(*ElementNode)
+	return ok && element.Namespace == "" && element.Element == ""
 }
 
 func hasUntypedOfType(node Node) bool {
@@ -637,7 +690,7 @@ func hasUntypedOfType(node Node) bool {
 			}
 			node = n.Selector
 		case *PseudoNode:
-			if strings.HasSuffix(n.Identifier, "-of-type") {
+			if strings.HasSuffix(asciiLowercase(n.Identifier), "-of-type") {
 				ofType = true
 			}
 			node = n.Selector

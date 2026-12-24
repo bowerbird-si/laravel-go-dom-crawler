@@ -10,10 +10,9 @@ import (
 	"unicode/utf8"
 )
 
-// TokenType identifies the kind of CSS selector token.
+// TokenType identifies the kind of CSS selector token, as Symfony names it.
 type TokenType string
 
-// TokenType values matching Symfony's Parser\Token constants.
 const (
 	TokenFileEnd    TokenType = "eof"
 	TokenDelimiter  TokenType = "delimiter"
@@ -24,17 +23,18 @@ const (
 	TokenString     TokenType = "string"
 )
 
-// Token represents a single token produced by tokenizing a CSS selector.
+// Token is a single token produced by tokenizing a CSS selector.
 type Token struct {
 	Type     TokenType
 	Value    string
 	Position int
 }
 
-// String formats the token like Symfony's Token::__toString().
+// String formats the token as PHP's `Token::__toString()` prints it in an error message: PHP
+// prints the value only when it is truthy, so an empty value and "0" print without it.
 func (t Token) String() string {
-	if t.Value != "" {
-		return fmt.Sprintf("<%s '%s' at %d>", t.Type, t.Value, t.Position)
+	if t.Value != "" && t.Value != "0" {
+		return fmt.Sprintf("<%s \"%s\" at %d>", t.Type, t.Value, t.Position)
 	}
 	return fmt.Sprintf("<%s at %d>", t.Type, t.Position)
 }
@@ -50,9 +50,6 @@ func (t Token) isDelimiter(values ...string) bool {
 	if t.Type != TokenDelimiter {
 		return false
 	}
-	if len(values) == 0 {
-		return true
-	}
 	for _, v := range values {
 		if t.Value == v {
 			return true
@@ -61,182 +58,137 @@ func (t Token) isDelimiter(values ...string) bool {
 	return false
 }
 
-// tokenStream mirrors Symfony's Parser\TokenStream, including peeking/used tracking.
+// tokenStream reads the tokens of a selector, keeping its place.
 type tokenStream struct {
-	tokens  []Token
-	used    []Token
-	cursor  int
-	peeked  Token
-	peeking bool
+	tokens []Token
+	cursor int
 }
 
-func (s *tokenStream) push(tok Token) {
-	s.tokens = append(s.tokens, tok)
-}
+// usedLen is how many tokens were read.
+func (s *tokenStream) usedLen() int { return s.cursor }
 
-func (s *tokenStream) getNext() (Token, error) {
-	if s.peeking {
-		s.peeking = false
-		s.used = append(s.used, s.peeked)
-		return s.peeked, nil
+// usedAt is the token at idx, when the stream holds it.
+func (s *tokenStream) usedAt(idx int) (Token, bool) {
+	if idx >= 0 && idx < len(s.tokens) {
+		return s.tokens[idx], true
 	}
+	return Token{}, false
+}
+
+// peek is the next token; past the end, the last one.
+func (s *tokenStream) peek() Token {
 	if s.cursor >= len(s.tokens) {
-		return Token{}, fmt.Errorf("%w: unexpected token stream end", ErrInternal)
+		return s.tokens[len(s.tokens)-1]
 	}
-	tok := s.tokens[s.cursor]
+	return s.tokens[s.cursor]
+}
+
+// next reads the next token.
+func (s *tokenStream) next() (Token, error) {
+	if s.cursor >= len(s.tokens) {
+		return Token{}, syntaxError("Unexpected end of selector.")
+	}
+	token := s.tokens[s.cursor]
 	s.cursor++
-	return tok, nil
+	return token, nil
 }
 
-func (s *tokenStream) getPeek() (Token, error) {
-	if !s.peeking {
-		tok, err := s.getNext()
-		if err != nil {
-			return Token{}, err
-		}
-		s.peeked = tok
-		s.peeking = true
-	}
-	return s.peeked, nil
-}
-
-func (s *tokenStream) skipWhitespace() error {
-	for {
-		tok, err := s.getPeek()
-		if err != nil {
-			return err
-		}
-		if !tok.isWhitespace() {
-			return nil
-		}
-		if _, err := s.getNext(); err != nil {
-			return err
-		}
+// skipWhitespace passes over every whitespace token in a row: a comment between two spaces
+// leaves two of them.
+func (s *tokenStream) skipWhitespace() {
+	for s.peek().isWhitespace() {
+		s.cursor++
 	}
 }
 
-func (s *tokenStream) getNextIdentifier() (string, error) {
-	tok, err := s.getNext()
+func (s *tokenStream) nextIdentifier() (string, error) {
+	token, err := s.next()
 	if err != nil {
 		return "", err
 	}
-	if !tok.isIdentifier() {
-		return "", syntaxError("expected identifier, but %s found", tok)
+	if !token.isIdentifier() {
+		return "", syntaxError("Expected identifier, but %s found.", token)
 	}
-	return tok.Value, nil
+	return token.Value, nil
 }
 
-// getNextIdentifierOrStar returns (ident, true, nil) for identifier,
-// ("", false, nil) for "*", or an error otherwise.
-func (s *tokenStream) getNextIdentifierOrStar() (string, bool, error) {
-	tok, err := s.getNext()
+// nextIdentifierOrStar reads an identifier, or "*" as no identifier.
+func (s *tokenStream) nextIdentifierOrStar() (identifier string, hasIdentifier bool, err error) {
+	token, err := s.next()
 	if err != nil {
 		return "", false, err
 	}
-	if tok.isIdentifier() {
-		return tok.Value, true, nil
+	if token.isIdentifier() {
+		return token.Value, true, nil
 	}
-	if tok.isDelimiter("*") {
+	if token.isDelimiter("*") {
 		return "", false, nil
 	}
-	return "", false, syntaxError("expected identifier or \"*\", but %s found", tok)
+	return "", false, syntaxError("Expected identifier or \"*\", but %s found.", token)
 }
 
+// tokenize reads a CSS selector into tokens, the last of which is a [TokenFileEnd].
 func tokenize(source string) (*tokenStream, error) {
-	stream := &tokenStream{}
+	length := len(source)
 	pos := 0
-	n := len(source)
-
-	for pos < n {
+	var tokens []Token
+	for pos < length {
+		b := source[pos]
 		// 1. WhitespaceHandler: [ \t\r\n\f]+
-		if isCSSWhitespace(source[pos]) {
+		if isCSSWhitespace(b) {
 			start := pos
-			for pos < n && isCSSWhitespace(source[pos]) {
+			for pos < length && isCSSWhitespace(source[pos]) {
 				pos++
 			}
-			stream.push(Token{Type: TokenWhitespace, Value: source[start:pos], Position: start})
+			tokens = append(tokens, Token{Type: TokenWhitespace, Value: source[start:pos], Position: start})
 			continue
 		}
-
 		// 2. IdentifierHandler: -?(nmStart)(nmChar)*
-		if end, ok := matchIdentifier(source, pos); ok {
-			val := unescapeCSS(source[pos:end], false)
-			stream.push(Token{Type: TokenIdentifier, Value: val, Position: pos})
+		if end, value, ok := scanIdentifier(source, pos); ok {
+			tokens = append(tokens, Token{Type: TokenIdentifier, Value: value, Position: pos})
 			pos = end
 			continue
 		}
-
-		// 3. HashHandler: #(nmChar)+
-		if source[pos] == '#' {
-			if end, ok := matchHash(source, pos); ok {
-				val := unescapeCSS(source[pos+1:end], false)
-				stream.push(Token{Type: TokenHash, Value: val, Position: pos})
+		// 3. HashHandler: #((?:nmChar)+)
+		if b == '#' {
+			if end, value, ok := scanHash(source, pos); ok {
+				tokens = append(tokens, Token{Type: TokenHash, Value: value, Position: pos})
 				pos = end
 				continue
 			}
 		}
-
 		// 4. StringHandler: '...' or "..."
-		if source[pos] == '\'' || source[pos] == '"' {
-			quote := source[pos]
-			quotePos := pos
-			pos++
-			contentStart := pos
-			closed := false
-			for pos < n {
-				c := source[pos]
-				if c == quote {
-					closed = true
-					break
-				}
-				if c == '\n' || c == '\r' || c == '\f' {
-					break
-				}
-				if c == '\\' {
-					step, ok := matchStringEscape(source, pos)
-					if !ok {
-						break
-					}
-					pos += step
-					continue
-				}
-				pos++
+		if b == '\'' || b == '"' {
+			end, value, err := scanString(source, pos)
+			if err != nil {
+				return nil, err
 			}
-			if !closed {
-				return nil, syntaxError("unclosed/invalid string at %d", quotePos)
-			}
-			val := unescapeCSS(source[contentStart:pos], true)
-			stream.push(Token{Type: TokenString, Value: val, Position: contentStart})
-			pos++ // skip closing quote
-			continue
-		}
-
-		// 5. NumberHandler: [+-]?(?:[0-9]*\.[0-9]+|[0-9]+)
-		if end, ok := matchNumber(source, pos); ok {
-			stream.push(Token{Type: TokenNumber, Value: source[pos:end], Position: pos})
+			tokens = append(tokens, Token{Type: TokenString, Value: value, Position: pos + 1})
 			pos = end
 			continue
 		}
-
+		// 5. NumberHandler: [+-]?(?:[0-9]*\.[0-9]+|[0-9]+)
+		if end, ok := scanNumber(source, pos); ok {
+			tokens = append(tokens, Token{Type: TokenNumber, Value: source[pos:end], Position: pos})
+			pos = end
+			continue
+		}
 		// 6. CommentHandler: /* ... */
-		if pos+1 < n && source[pos] == '/' && source[pos+1] == '*' {
-			pos += 2
-			idx := strings.Index(source[pos:], "*/")
-			if idx < 0 {
-				pos = n
+		if pos+1 < length && b == '/' && source[pos+1] == '*' {
+			if rel := strings.Index(source[pos+2:], "*/"); rel >= 0 {
+				pos = pos + 2 + rel + 2
 			} else {
-				pos += idx + 2
+				pos = length
 			}
 			continue
 		}
-
-		// 7. Delimiter (single byte, matching Symfony Reader::getSubstring(1))
-		stream.push(Token{Type: TokenDelimiter, Value: source[pos : pos+1], Position: pos})
-		pos++
+		// 7. Delimiter: one character
+		ch, size := utf8.DecodeRuneInString(source[pos:])
+		tokens = append(tokens, Token{Type: TokenDelimiter, Value: string(ch), Position: pos})
+		pos += size
 	}
-
-	stream.push(Token{Type: TokenFileEnd, Value: "", Position: pos})
-	return stream, nil
+	tokens = append(tokens, Token{Type: TokenFileEnd, Position: length})
+	return &tokenStream{tokens: tokens}, nil
 }
 
 func isCSSWhitespace(b byte) bool {
@@ -244,219 +196,191 @@ func isCSSWhitespace(b byte) bool {
 }
 
 func isHexDigit(b byte) bool {
-	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
 }
 
-func isASCIIAlpha(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
-}
+func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
 
-func isASCIIDigit(b byte) bool {
-	return b >= '0' && b <= '9'
-}
-
-// matchEscape matches Symfony's escapePattern:
-// \\([0-9a-f]{1,6})(?:\r\n|[ \n\r\t\f])? | \\[^\n\r\f0-9a-f]
-func matchEscape(s string, pos int) (int, bool) {
-	n := len(s)
-	if pos >= n || s[pos] != '\\' || pos+1 >= n {
+// scanEscape reads a CSS escape sequence that starts at pos, and adds what it stands for to out.
+// With allowNewline it also reads `\(\r\n|\n|\r|\f)`, which stands for nothing.
+func scanEscape(source string, pos int, allowNewline bool, out *strings.Builder) (int, bool) {
+	length := len(source)
+	if pos >= length || source[pos] != '\\' || pos+1 >= length {
 		return 0, false
 	}
-	next := s[pos+1]
-	if isHexDigit(next) {
-		i := pos + 1
-		limit := min(n, pos+1+6)
-		for i < limit && isHexDigit(s[i]) {
-			i++
+	next := source[pos+1]
+	// A newline escape in a string.
+	if next == '\n' || next == '\r' || next == '\f' {
+		if !allowNewline {
+			return 0, false
 		}
-		if i < n {
-			if s[i] == '\r' && i+1 < n && s[i+1] == '\n' {
-				i += 2
-			} else if isCSSWhitespace(s[i]) {
-				i++
+		if next == '\r' && pos+2 < length && source[pos+2] == '\n' {
+			return pos + 3, true
+		}
+		return pos + 2, true
+	}
+	// A unicode escape: \([0-9a-fA-F]{1,6})(?:\r\n|[ \n\r\t\f])?
+	if isHexDigit(next) {
+		end := pos + 1
+		maxEnd := min(pos+1+6, length)
+		for end < maxEnd && isHexDigit(source[end]) {
+			end++
+		}
+		code, _ := strconv.ParseUint(source[pos+1:end], 16, 32)
+		var ch rune
+		switch {
+		case code == 0 || code > 0x10FFFF || code >= 0xD800 && code <= 0xDFFF:
+			ch = utf8.RuneError
+		default:
+			ch = rune(code)
+		}
+		out.WriteRune(ch)
+		if end < length {
+			if source[end] == '\r' && end+1 < length && source[end+1] == '\n' {
+				end += 2
+			} else if isCSSWhitespace(source[end]) {
+				end++
 			}
 		}
-		return i - pos, true
+		return end, true
 	}
-	if next == '\n' || next == '\r' || next == '\f' {
-		return 0, false
-	}
-	return 2, true
+	// A simple escape: \[^\n\r\f0-9a-fA-F]
+	ch, size := utf8.DecodeRuneInString(source[pos+1:])
+	out.WriteRune(ch)
+	return pos + 1 + size, true
 }
 
-// matchStringEscape matches Symfony's stringEscapePattern:
-// \\(?:\n|\r\n|\r|\f) | escapePattern
-func matchStringEscape(s string, pos int) (int, bool) {
-	n := len(s)
-	if pos >= n || s[pos] != '\\' || pos+1 >= n {
+func scanNMStart(source string, pos int, out *strings.Builder) (int, bool) {
+	if pos >= len(source) {
 		return 0, false
 	}
-	next := s[pos+1]
-	if next == '\r' {
-		if pos+2 < n && s[pos+2] == '\n' {
-			return 3, true
-		}
-		return 2, true
+	b := source[pos]
+	if b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' {
+		out.WriteByte(b)
+		return pos + 1, true
 	}
-	if next == '\n' || next == '\f' {
-		return 2, true
-	}
-	return matchEscape(s, pos)
-}
-
-func matchNMStart(s string, pos int) (int, bool) {
-	if pos >= len(s) {
-		return 0, false
-	}
-	b := s[pos]
-	if b == '_' || isASCIIAlpha(b) || b >= 0x80 {
-		return 1, true
+	if b >= 0x80 {
+		ch, size := utf8.DecodeRuneInString(source[pos:])
+		out.WriteRune(ch)
+		return pos + size, true
 	}
 	if b == '\\' {
-		return matchEscape(s, pos)
+		return scanEscape(source, pos, false, out)
 	}
 	return 0, false
 }
 
-func matchNMChar(s string, pos int) (int, bool) {
-	if pos >= len(s) {
+func scanNMChar(source string, pos int, out *strings.Builder) (int, bool) {
+	if pos >= len(source) {
 		return 0, false
 	}
-	b := s[pos]
-	if b == '_' || b == '-' || isASCIIAlpha(b) || isASCIIDigit(b) || b >= 0x80 {
-		return 1, true
+	b := source[pos]
+	if b == '_' || b == '-' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || isASCIIDigit(b) {
+		out.WriteByte(b)
+		return pos + 1, true
+	}
+	if b >= 0x80 {
+		ch, size := utf8.DecodeRuneInString(source[pos:])
+		out.WriteRune(ch)
+		return pos + size, true
 	}
 	if b == '\\' {
-		return matchEscape(s, pos)
+		return scanEscape(source, pos, false, out)
 	}
 	return 0, false
 }
 
-func matchIdentifier(s string, pos int) (int, bool) {
-	i := pos
-	if i < len(s) && s[i] == '-' {
-		i++
+// scanIdentifier reads `-?nmStartnmChar*`, as its escapes stand for it.
+func scanIdentifier(source string, start int) (end int, value string, ok bool) {
+	pos := start
+	var out strings.Builder
+	if pos < len(source) && source[pos] == '-' {
+		out.WriteByte('-')
+		pos++
 	}
-	step, ok := matchNMStart(s, i)
-	if !ok {
-		return 0, false
+	if pos, ok = scanNMStart(source, pos, &out); !ok {
+		return 0, "", false
 	}
-	i += step
-	for i < len(s) {
-		step, ok = matchNMChar(s, i)
+	for {
+		next, ok := scanNMChar(source, pos, &out)
 		if !ok {
 			break
 		}
-		i += step
+		pos = next
 	}
-	return i, true
+	return pos, out.String(), true
 }
 
-func matchHash(s string, pos int) (int, bool) {
-	if pos >= len(s) || s[pos] != '#' {
-		return 0, false
+// scanHash reads `#nmChar+`, as its escapes stand for it.
+func scanHash(source string, start int) (end int, value string, ok bool) {
+	pos := start + 1
+	var out strings.Builder
+	if pos, ok = scanNMChar(source, pos, &out); !ok {
+		return 0, "", false
 	}
-	i := pos + 1
-	step, ok := matchNMChar(s, i)
-	if !ok {
-		return 0, false
-	}
-	i += step
-	for i < len(s) {
-		step, ok = matchNMChar(s, i)
+	for {
+		next, ok := scanNMChar(source, pos, &out)
 		if !ok {
 			break
 		}
-		i += step
+		pos = next
 	}
-	return i, true
+	return pos, out.String(), true
 }
 
-func matchNumber(s string, pos int) (int, bool) {
-	n := len(s)
-	i := pos
-	if i < n && (s[i] == '+' || s[i] == '-') {
-		i++
-	}
-	digitsBefore := 0
-	for i < n && isASCIIDigit(s[i]) {
-		i++
-		digitsBefore++
-	}
-	if i < n && s[i] == '.' && i+1 < n && isASCIIDigit(s[i+1]) {
-		i++
-		for i < n && isASCIIDigit(s[i]) {
-			i++
+// scanString reads a quoted string, as its escapes stand for it.
+func scanString(source string, start int) (end int, value string, err error) {
+	quote := source[start]
+	length := len(source)
+	pos := start + 1
+	var out strings.Builder
+	for pos < length {
+		b := source[pos]
+		if b == quote {
+			return pos + 1, out.String(), nil
 		}
-		return i, true
+		if b == '\n' || b == '\r' || b == '\f' {
+			return 0, "", syntaxError("Unclosed/invalid string at %d.", start)
+		}
+		if b == '\\' {
+			if next, ok := scanEscape(source, pos, true, &out); ok {
+				pos = next
+				continue
+			}
+			return 0, "", syntaxError("Unclosed/invalid string at %d.", start)
+		}
+		ch, size := utf8.DecodeRuneInString(source[pos:])
+		out.WriteRune(ch)
+		pos += size
+	}
+	return 0, "", syntaxError("Unclosed/invalid string at %d.", start)
+}
+
+// scanNumber reads `[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)`.
+func scanNumber(source string, start int) (int, bool) {
+	length := len(source)
+	pos := start
+	if pos < length && (source[pos] == '+' || source[pos] == '-') {
+		pos++
+	}
+	digitsBefore := countDigits(source, pos)
+	pos += digitsBefore
+	if pos < length && source[pos] == '.' {
+		digitsAfter := countDigits(source, pos+1)
+		if digitsAfter > 0 {
+			return pos + 1 + digitsAfter, true
+		}
 	}
 	if digitsBefore > 0 {
-		return i, true
+		return pos, true
 	}
 	return 0, false
 }
 
-// unescapeCSS mirrors Symfony's TokenizerEscaping::escapeUnicode and escapeUnicodeAndNewLine.
-func unescapeCSS(s string, stripEscapedNewlines bool) string {
-	if !strings.ContainsRune(s, '\\') {
-		return s
+func countDigits(source string, pos int) int {
+	start := pos
+	for pos < len(source) && isASCIIDigit(source[pos]) {
+		pos++
 	}
-	var b strings.Builder
-	b.Grow(len(s))
-	n := len(s)
-	for i := 0; i < n; {
-		if s[i] != '\\' || i+1 >= n {
-			b.WriteByte(s[i])
-			i++
-			continue
-		}
-		next := s[i+1]
-		if isHexDigit(next) {
-			j := i + 1
-			limit := min(n, i+1+6)
-			for j < limit && isHexDigit(s[j]) {
-				j++
-			}
-			hexStr := s[i+1 : j]
-			if j < n {
-				if s[j] == '\r' && j+1 < n && s[j+1] == '\n' {
-					j += 2
-				} else if isCSSWhitespace(s[j]) {
-					j++
-				}
-			}
-			code, err := strconv.ParseUint(hexStr, 16, 64)
-			if err != nil || code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF) {
-				b.WriteRune(utf8.RuneError)
-			} else {
-				b.WriteRune(rune(code))
-			}
-			i = j
-			continue
-		}
-		if stripEscapedNewlines {
-			if next == '\r' {
-				if i+2 < n && s[i+2] == '\n' {
-					i += 3
-				} else {
-					i += 2
-				}
-				continue
-			}
-			if next == '\n' || next == '\f' {
-				i += 2
-				continue
-			}
-		}
-		// Simple escape: \X -> X (in PCRE /\\(.)/ without /s, '.' does not match '\n',
-		// so '\' followed by '\n' in non-string context is left as-is).
-		if next == '\n' {
-			b.WriteByte('\\')
-			i++
-			continue
-		}
-		b.WriteByte(next)
-		i += 2
-	}
-	return b.String()
+	return pos - start
 }

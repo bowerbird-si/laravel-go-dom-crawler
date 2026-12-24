@@ -22,7 +22,7 @@ func XPathLiteral(s string) string {
 	for {
 		idx := strings.IndexByte(rest, '\'')
 		if idx >= 0 {
-			parts = append(parts, "'"+rest[:idx]+"'", `"'`+`"`)
+			parts = append(parts, "'"+rest[:idx]+"'", "\"'\"")
 			rest = rest[idx+1:]
 		} else {
 			parts = append(parts, "'"+rest+"'")

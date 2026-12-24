@@ -119,7 +119,7 @@ func TestCookbookRegistrationForm(t *testing.T) {
 			<input type="text" name="user[handle]" value="">
 			<select name="user[country]">
 				<option value="be">Belgium</option>
-				<option value="nl">  The   Netherlands </option>
+				<option value="nl">  The Netherlands </option>
 			</select>
 			<input type="checkbox" name="accept_terms" value="yes">
 			<button type="submit">Register</button>
@@ -140,24 +140,26 @@ func TestCookbookRegistrationForm(t *testing.T) {
 	}
 	defer func() { _ = form.Cleanup() }()
 
-	if err := form.SetValues(map[string]any{
+	// A Go map gives no order; [domcrawler.InputValues] sets the fields in the order of their names.
+	if err := form.SetValues(domcrawler.InputValues(map[string]any{
 		"user[name]":   "Jane Van Placeholder",
 		"user[handle]": "jane_placeholder",
-	}); err != nil {
+	})); err != nil {
 		t.Fatal(err)
 	}
-	rawCountry, err := form.Get("user[country]")
+	country, err := form.Choice("user[country]")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rawCountry.(*domcrawler.ChoiceFormField).SelectByText("The Netherlands"); err != nil {
+	// `selectByText()` matches the text of the option as PHP's `trim()` leaves it.
+	if err := country.SelectByText("The Netherlands"); err != nil {
 		t.Fatal(err)
 	}
-	rawTerms, err := form.Get("accept_terms")
+	terms, err := form.Choice("accept_terms")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rawTerms.(*domcrawler.ChoiceFormField).Tick(); err != nil {
+	if err := terms.Tick(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -169,8 +171,8 @@ func TestCookbookRegistrationForm(t *testing.T) {
 		t.Errorf("URI = %q", targetURI)
 	}
 	phpVals := form.PHPValues()
-	user := phpVals["user"].(map[string]any)
-	if user["name"] != "Jane Van Placeholder" || user["country"] != "nl" || phpVals["accept_terms"] != "yes" {
+	user, ok := phpVals["user"].(map[string]any)
+	if !ok || user["name"] != "Jane Van Placeholder" || user["handle"] != "jane_placeholder" || user["country"] != "nl" || phpVals["accept_terms"] != "yes" {
 		t.Errorf("unexpected PHPValues: %#v", phpVals)
 	}
 }
