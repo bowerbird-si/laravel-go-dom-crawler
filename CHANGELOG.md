@@ -6,6 +6,8 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-25
+
 ### Fixed
 
 - The README no longer says that the package is unreleased, and the home page text on the docs site
