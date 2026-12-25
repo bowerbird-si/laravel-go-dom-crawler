@@ -9,8 +9,6 @@ Go port of [`symfony/dom-crawler`](https://github.com/symfony/dom-crawler): HTML
 It aims to produce the same output as the PHP package on Laravel for Go, and is tested against fixtures
 that PHP itself generates.
 
-**Status:** in development, not released yet.
-
 ## Quick start
 
 ```sh

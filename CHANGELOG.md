@@ -6,6 +6,11 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Fixed
+
+- The README no longer says that the package is unreleased, and the home page text on the docs site
+  gives the right numbers and framework version. The code is the same as in 0.1.0.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added
