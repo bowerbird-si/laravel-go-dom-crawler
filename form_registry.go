@@ -144,14 +144,16 @@ func InputValues(values map[string]any) []ValuePair {
 	return entries
 }
 
-// registryGroup is an ordered map from a segment of a name to an entry.
+// registryGroup is an ordered map from a segment of a name to an entry. A key that was removed
+// leaves an empty place in the order: no segment is empty, as an empty one is counted.
 type registryGroup struct {
 	keys    []string
+	places  map[string]int
 	entries map[string]*registryEntry
 }
 
 func newRegistryGroup() *registryGroup {
-	return &registryGroup{entries: map[string]*registryEntry{}}
+	return &registryGroup{places: map[string]int{}, entries: map[string]*registryEntry{}}
 }
 
 func (g *registryGroup) get(key string) *registryEntry { return g.entries[key] }
@@ -159,21 +161,27 @@ func (g *registryGroup) get(key string) *registryEntry { return g.entries[key] }
 // set replaces the entry under key, or adds it at the end.
 func (g *registryGroup) set(key string, entry *registryEntry) {
 	if _, exists := g.entries[key]; !exists {
+		g.places[key] = len(g.keys)
 		g.keys = append(g.keys, key)
 	}
 	g.entries[key] = entry
 }
 
-// remove takes the entry under key out, keeping the others in their order.
+// remove takes the entry under key out, keeping the others in their order, in the time PHP's
+// `unset()` takes whatever the group holds.
 func (g *registryGroup) remove(key string) {
-	if _, exists := g.entries[key]; !exists {
-		return
+	if place, exists := g.places[key]; exists {
+		g.keys[place] = ""
+		delete(g.places, key)
+		delete(g.entries, key)
 	}
-	delete(g.entries, key)
-	for i, k := range g.keys {
-		if k == key {
-			g.keys = append(g.keys[:i], g.keys[i+1:]...)
-			break
+}
+
+// each visits the entries in their order.
+func (g *registryGroup) each(visit func(key string, entry *registryEntry)) {
+	for _, key := range g.keys {
+		if key != "" {
+			visit(key, g.entries[key])
 		}
 	}
 }
@@ -442,9 +450,9 @@ func entryView(entry *registryEntry, key string) FieldEntry {
 		return FieldEntry{Field: entry.field, Key: key}
 	}
 	view := FieldEntry{Group: []FieldEntry{}, Key: key}
-	for _, k := range entry.group.keys {
-		view.Group = append(view.Group, entryView(entry.group.entries[k], k))
-	}
+	entry.group.each(func(k string, inner *registryEntry) {
+		view.Group = append(view.Group, entryView(inner, k))
+	})
 	return view
 }
 
@@ -454,28 +462,26 @@ type namedField struct {
 }
 
 func walkEntries(group *registryGroup, base string, out *[]namedField) {
-	for _, key := range group.keys {
+	group.each(func(key string, entry *registryEntry) {
 		// `$path = $base ? sprintf('%s[%s]', $base, $k) : $k`: the top-level key `0` is a falsy
 		// base, so what lies under it is listed by its own key.
 		path := childPath(base, key)
-		entry := group.entries[key]
 		if entry.group == nil {
 			*out = append(*out, namedField{path, entry.field})
 		} else {
 			walkEntries(entry.group, path, out)
 		}
-	}
+	})
 }
 
 func walkEntriesMut(group *registryGroup, f func(FormField)) {
-	for _, key := range group.keys {
-		entry := group.entries[key]
+	group.each(func(_ string, entry *registryEntry) {
 		if entry.group == nil {
 			f(entry.field)
 		} else {
 			walkEntriesMut(entry.group, f)
 		}
-	}
+	})
 }
 
 // splitSegments splits a field name into bracket segments, matching

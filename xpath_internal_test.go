@@ -547,3 +547,38 @@ func TestIDOfAValueThatStartsWithABlank(t *testing.T) {
 		}
 	}
 }
+
+// Two node-sets compare, for `=`, `!=`, `<`, `<=`, `>` and `>=`, as libxml2 compares them: by
+// whether some node of one and some node of the other compare so, a value that is no number
+// comparing with nothing. The answers are PHP 8.5's.
+func TestNodeSetsCompareAsLibxml2ComparesThem(t *testing.T) {
+	crawler := xmlCrawler(t, `<r><a>1</a><a>x</a><b>2</b><b>y</b><c/></r>`)
+	for _, c := range []struct {
+		xpath string
+		want  bool
+	}{
+		{"//a = //b", false}, {"//a != //b", true}, {"//a[1] != //b[2]", true}, {"//a[1] != //a[1]", false},
+		{"//a = //a", true}, {"//c = //a", false}, {"//c != //a", true}, {"//a != //a", true},
+		{"//a < //b", true}, {"//a < //b[2]", false}, {"//b > //a", true}, {"//b[2] >= //a", false},
+		{"//a[2] <= //b", false}, {"//a <= //b", true}, {"//a >= //b", false}, {"//b >= //a", true},
+		{"//b <= //a", false}, {"//c < //a", false}, {"//c > //a", false},
+		{"//z = //a", false}, {"//z != //a", false}, {"//z < //a", false}, {"//a = //z", false},
+		{"//a > //z", false}, {"//a != //z", false},
+	} {
+		if values := scalars(t, crawler, c.xpath); len(values) != 1 || values[0] != c.want {
+			t.Errorf("%s gives %v, want %v", c.xpath, values, c.want)
+		}
+	}
+}
+
+// Two node-sets are compared in proportion to their size.
+func TestNodeSetsAreComparedInProportionToTheirSize(t *testing.T) {
+	workGrowsInProportion(t, "two node-sets compared", 2000, func(n int) func() {
+		crawler := htmlCrawler(t, strings.Repeat("<x>a</x>", n)+strings.Repeat("<y>b</y>", n))
+		return func() {
+			if _, err := crawler.Evaluate("//x = //y"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}

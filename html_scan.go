@@ -5,7 +5,7 @@ package domcrawler
 
 import (
 	"fmt"
-	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -21,6 +21,10 @@ import (
 type htmlScan struct {
 	// source is the document as the parser is given it.
 	source string
+	// marker is what the names the pass wrote into the document start with: a run of one letter
+	// the document holds in neither case, so that nothing the document says is taken for them.
+	// It is empty when the document holds every run the pass could use, and it wrote nothing.
+	marker string
 	// ranked tells whether an attribute was ranked.
 	ranked bool
 	// comments is what the comments and the CDATA sections say as they are written.
@@ -55,6 +59,11 @@ type droppedNewline struct {
 // once more than bound tokens were met that could become nodes.
 func scanHTML(text string, rewrite bool, bound int) (scan *htmlScan) {
 	scan = &htmlScan{source: text}
+	if rewrite {
+		if scan.marker = markerPrefix(text); scan.marker == "" {
+			rewrite = false
+		}
+	}
 	tokenizer := html.NewTokenizer(strings.NewReader(text))
 	var out []byte
 	changed := false
@@ -276,20 +285,13 @@ func scanHTML(text string, rewrite bool, bound int) (scan *htmlScan) {
 			if tag == "th" && rewrite && inCaption {
 				// The parser keeps a `th` in the `caption`, where the algorithm closes the
 				// caption: as a `td` it reads it right.
-				attrs := readAttributes()
-				prefixed := false
-				for _, attr := range attrs {
-					prefixed = prefixed || strings.HasPrefix(attr.Key, rankPrefix)
-				}
-				if !prefixed {
-					replace(at, preceding)
-					startTag("td", append(attrs, html.Attribute{Key: cellMarker, Val: ""}))
-					closeTag(!starts)
-					rewritten = true
-					inCaption = false
-					scan.cells, pendingCellEnd = true, true
-					break
-				}
+				replace(at, preceding)
+				startTag("td", append(readAttributes(), html.Attribute{Key: cellMarker(scan.marker), Val: ""}))
+				closeTag(!starts)
+				rewritten = true
+				inCaption = false
+				scan.cells, pendingCellEnd = true, true
+				break
 			}
 			if !rewrite || !formattingElement[tag] {
 				break
@@ -306,17 +308,10 @@ func scanHTML(text string, rewrite bool, bound int) (scan *htmlScan) {
 			if len(attrs) < 2 {
 				break
 			}
-			for _, attr := range attrs {
-				if strings.HasPrefix(attr.Key, rankPrefix) {
-					// A name that would be taken for a ranked one: nothing is ranked.
-					return &htmlScan{source: text, comments: scan.comments, blocks: scan.blocks,
-						newlines: scan.newlines, spaces: scan.spaces}
-				}
-			}
 			width := len(strconv.Itoa(len(attrs) - 1))
 			ranked := make([]html.Attribute, len(attrs))
 			for index, attr := range attrs {
-				ranked[index] = html.Attribute{Key: fmt.Sprintf("%s%0*d", rankPrefix, width, index) + attr.Key, Val: attr.Val}
+				ranked[index] = html.Attribute{Key: fmt.Sprintf("%s%0*d", scan.marker, width, index) + attr.Key, Val: attr.Val}
 			}
 			replace(at, preceding)
 			startTag(tag, ranked)
@@ -411,8 +406,58 @@ var closesSelect = map[string]bool{
 	"thead": true, "tr": true,
 }
 
-// cellMarker names a `td` the pass wrote for a `th`.
-const cellMarker = "zz-th"
+// markerCandidates are what the names the pass writes into a document may start with: a run of
+// one letter. It takes the first the document holds in neither case, so that nothing the document
+// says is taken for what it wrote; a document that holds all of them is not rewritten, and its
+// formatting elements keep the order the parser gives their attributes.
+var markerCandidates = [...]string{"zzzzzz", "qqqqqq", "xxxxxx", "jjjjjj", "vvvvvv"}
+
+// markerPrefix is the first of [markerCandidates] that text holds in neither case, and "" when
+// text holds all of them.
+func markerPrefix(text string) string {
+	for _, candidate := range markerCandidates {
+		if !runOf(text, candidate[0], len(candidate)) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// runOf tells whether text holds run bytes in a row of the ASCII letter, in either case. Each
+// byte of text is looked at once.
+func runOf(text string, letter byte, run int) bool {
+	// Where the next byte of each case stands in text, and -1 once text holds no more of it.
+	next := [2]int{strings.IndexByte(text, letter), strings.IndexByte(text, letter&^0x20)}
+	for count := 0; ; {
+		// The case whose byte comes first.
+		first := 0
+		if next[1] >= 0 && (next[0] < 0 || next[1] < next[0]) {
+			first = 1
+		}
+		at := next[first]
+		if at < 0 {
+			return false
+		}
+		if at > 0 {
+			// Something else stands in between: the run starts again at this byte.
+			count = 0
+		}
+		if count++; count == run {
+			return true
+		}
+		// Past the byte: the other case keeps its distance, and this one is looked for again.
+		text = text[at+1:]
+		if other := next[1-first]; other >= 0 {
+			next[1-first] = other - at - 1
+		}
+		next[first] = strings.IndexByte(text, [2]byte{letter, letter &^ 0x20}[first])
+	}
+}
+
+// cellMarker names the `td` the pass wrote for a `th`.
+func cellMarker(marker string) string {
+	return marker + "-th"
+}
 
 // walkHTML visits root and every node below it in document order, parents first, without the call
 // stack: a deep tree is no threat. A visit may change what a node holds, not where it stands.
@@ -439,56 +484,91 @@ func (s *htmlScan) restore(root *html.Node) {
 	s.comments.restore(root)
 	s.restoreNewlines(root)
 	s.restoreSpaces(root)
-	unrankAttributes(root)
-	renameCells(root)
+	// Only what the pass wrote is taken off again, and only where it wrote any.
+	if s.ranked {
+		unrankAttributes(root, s.marker, cellMarker(s.marker))
+	}
+	if s.cells {
+		renameCells(root, cellMarker(s.marker))
+	}
 }
 
 // restoreSuspects gives an `a` or a `font` of the tree that is an HTML element the order of the
 // attributes its tag writes, where the pass left it alone: the tags and the elements come in the
-// same order, and an element takes the first tag left whose attributes are its own.
+// same order, and an element takes the first tag left whose attributes are its own. The work
+// grows with the tree and with the attributes, not with their product: the tags stand by what
+// their attributes say whatever their order.
 func (s *htmlScan) restoreSuspects(root *html.Node) {
+	if len(s.suspects) == 0 {
+		return
+	}
+	queues := make(map[string][]int, len(s.suspects))
+	for index, attrs := range s.suspects {
+		signature := attributeSignature(attributeNames(attrs))
+		queues[signature] = append(queues[signature], index)
+	}
 	next := 0
 	walkHTML(root, func(node *html.Node) {
 		if node.Type != html.ElementNode || node.Data != "a" && node.Data != "font" || len(node.Attr) < 2 {
 			return
 		}
-		for index := next; index < len(s.suspects); index++ {
-			written := s.suspects[index]
-			if !sameAttributes(written, node.Attr) {
-				continue
-			}
-			if node.Namespace == "" {
-				ordered := make([]html.Attribute, 0, len(node.Attr))
-				for _, name := range written {
-					for _, attr := range node.Attr {
-						if strings.EqualFold(attr.Key, name.Key) {
-							ordered = append(ordered, attr)
-						}
-					}
-				}
-				node.Attr = ordered
-			}
-			next = index + 1
-			break
+		names := attributeNames(node.Attr)
+		signature := attributeSignature(names)
+		// The tags before the last one taken are not the element's.
+		queue := queues[signature]
+		for len(queue) > 0 && queue[0] < next {
+			queue = queue[1:]
 		}
+		if len(queue) == 0 {
+			queues[signature] = queue
+			return
+		}
+		if node.Namespace == "" {
+			node.Attr = inTheOrderOf(s.suspects[queue[0]], names, node.Attr)
+		}
+		next = queue[0] + 1
+		queues[signature] = queue[1:]
 	})
 }
 
-// sameAttributes tells whether attrs are what written names, name for name and value for value.
-func sameAttributes(written, attrs []html.Attribute) bool {
-	if len(written) != len(attrs) {
-		return false
+// attributeName tells an attribute from another by what it is to the tokenizer: its name in
+// lower case and its value, each with its length in front, so that no two lists of them read
+// the same whatever they hold.
+func attributeName(attr html.Attribute) string {
+	name := asciiLowercase(attr.Key)
+	return strconv.Itoa(len(name)) + ":" + name + strconv.Itoa(len(attr.Val)) + ":" + attr.Val
+}
+
+// attributeNames gives each of attrs as [attributeName] has it.
+func attributeNames(attrs []html.Attribute) []string {
+	names := make([]string, len(attrs))
+	for index, attr := range attrs {
+		names[index] = attributeName(attr)
 	}
-	for _, name := range written {
-		found := false
-		for _, attr := range attrs {
-			found = found || strings.EqualFold(attr.Key, name.Key) && attr.Val == name.Val
-		}
-		if !found {
-			return false
-		}
+	return names
+}
+
+// attributeSignature names what attributes say whatever their order.
+func attributeSignature(names []string) string {
+	sorted := append([]string(nil), names...)
+	sort.Strings(sorted)
+	return strings.Join(sorted, "")
+}
+
+// inTheOrderOf gives attrs in the order of written, which holds the same attributes: names are
+// what [attributeNames] made of attrs.
+func inTheOrderOf(written []html.Attribute, names []string, attrs []html.Attribute) []html.Attribute {
+	places := make(map[string][]int, len(attrs))
+	for index, name := range names {
+		places[name] = append(places[name], index)
 	}
-	return true
+	ordered := make([]html.Attribute, 0, len(written))
+	for _, attr := range written {
+		name := attributeName(attr)
+		ordered = append(ordered, attrs[places[name][0]])
+		places[name] = places[name][1:]
+	}
+	return ordered
 }
 
 // restoreNewlines gives a `pre` or `listing` back the newline the parser dropped from a text that
@@ -537,29 +617,20 @@ func (s *htmlScan) restoreSpaces(root *html.Node) {
 }
 
 // renameCells gives the `td` the pass wrote for a `th` in a `caption` its name back.
-func renameCells(root *html.Node) {
+func renameCells(root *html.Node, cell string) {
 	walkHTML(root, func(node *html.Node) {
 		if node.Type != html.ElementNode || node.Data != "td" {
 			return
 		}
-		kept := make([]html.Attribute, 0, len(node.Attr))
-		marked := false
-		for _, attr := range node.Attr {
-			if attr.Key == cellMarker {
-				marked = true
-				continue
+		for index, attr := range node.Attr {
+			if attr.Key == cell {
+				node.Attr = append(node.Attr[:index:index], node.Attr[index+1:]...)
+				node.Data = "th"
+				break
 			}
-			kept = append(kept, attr)
-		}
-		if marked {
-			node.Attr, node.Data = kept, "th"
 		}
 	})
 }
-
-// rankPrefix stands in front of an attribute name with its rank behind it, `zz0href`, in the
-// text the HTML parser is given.
-const rankPrefix = "zz"
 
 // formattingElement holds the elements whose attributes `golang.org/x/net/html` sorts, to compare
 // formatting elements: the order the attributes are written in would be lost.
@@ -627,53 +698,39 @@ func isFontBreakout(name string) bool {
 	return false
 }
 
-// rankLeak is a ranked attribute name where none belongs: in a text node.
-var rankLeak = regexp.MustCompile(`\bzz[0-9]+[a-z]`)
-
-// ranksLeak tells whether a text node of the tree holds a ranked attribute name: a start tag
-// that was ranked is character data to the parser.
-func ranksLeak(root *html.Node) bool {
-	if root.Type == html.TextNode && rankLeak.MatchString(root.Data) {
-		return true
-	}
-	for child := root.FirstChild; child != nil; child = child.NextSibling {
-		if ranksLeak(child) {
-			return true
+// unrankAttributes takes the ranks off the attributes the pass ranked, which the parser kept in
+// the order of the ranks, and the empty attributes a `font` was given to break out of SVG or
+// MathML with. The ranks are the names that start with the marker, the one the document holds
+// nowhere: cell names the `td` the pass wrote for a `th`.
+func unrankAttributes(root *html.Node, marker, cell string) {
+	walkHTML(root, func(node *html.Node) {
+		if node.Type != html.ElementNode {
+			return
 		}
-	}
-	return false
-}
-
-// unrankAttributes takes the ranks off the attributes of the formatting elements, which the
-// parser kept in the order of the ranks, and the empty attributes a `font` was given to break
-// out of SVG or MathML with.
-func unrankAttributes(root *html.Node) {
-	if root.Type == html.ElementNode {
 		ranked := 0
-		for _, attr := range root.Attr {
-			if strings.HasPrefix(attr.Key, rankPrefix) && attr.Key != cellMarker {
+		for _, attr := range node.Attr {
+			if strings.HasPrefix(attr.Key, marker) && attr.Key != cell {
 				ranked++
 			}
 		}
-		if ranked > 0 {
-			width := len(strconv.Itoa(ranked-1)) + len(rankPrefix)
-			kept := make([]html.Attribute, 0, len(root.Attr))
-			for _, attr := range root.Attr {
-				switch {
-				case strings.HasPrefix(attr.Key, rankPrefix) && len(attr.Key) > width && attr.Key != cellMarker:
-					attr.Key = attr.Key[width:]
-					kept = append(kept, attr)
-				case root.Data == "font" && attr.Val == "" && isFontBreakout(attr.Key):
-				default:
-					kept = append(kept, attr)
-				}
-			}
-			root.Attr = kept
+		if ranked == 0 {
+			return
 		}
-	}
-	for child := root.FirstChild; child != nil; child = child.NextSibling {
-		unrankAttributes(child)
-	}
+		// Every rank of the element has as many digits as the last one.
+		width := len(marker) + len(strconv.Itoa(ranked-1))
+		kept := make([]html.Attribute, 0, len(node.Attr))
+		for _, attr := range node.Attr {
+			switch {
+			case strings.HasPrefix(attr.Key, marker) && attr.Key != cell:
+				attr.Key = attr.Key[width:]
+				kept = append(kept, attr)
+			case node.Data == "font" && attr.Val == "" && isFontBreakout(attr.Key):
+			default:
+				kept = append(kept, attr)
+			}
+		}
+		node.Attr = kept
+	})
 }
 
 // rawComments is what the comments and the CDATA sections of a document say as they are written,

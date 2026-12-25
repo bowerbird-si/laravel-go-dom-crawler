@@ -218,3 +218,66 @@ func TestXMLBytesFollowTheDeclaration(t *testing.T) {
 		t.Errorf("decodeXML of a cut UTF-16 code unit = %v", err)
 	}
 }
+
+// The label is that of the first `<meta … charset=…>` as PHP's pattern finds it: wherever the
+// `charset` stands and whatever else the stretch up to the next `>` holds, and the last one the
+// rest of the pattern follows there. The answers are PHP 8.5's.
+func TestTheMetaCharsetLabelIsFoundAsPHPsPatternFindsIt(t *testing.T) {
+	for _, c := range [][2]string{
+		{`<meta a <meta charset=utf-8>`, "utf-8"},
+		{`<meta charset=utf-8`, "utf-8"},
+		{`<meta><meta charset=x>`, "x"},
+		{`<meta x>charset=utf-8`, ""},
+		{`<metacharset=utf-8>`, ""},
+		{`<meta charset =  'utf-8" >`, "utf-8"},
+		{`<meta charset=utf-8 charset=latin1>`, "latin1"},
+		{`<meta charset=utf-8 <meta x>`, "utf-8"},
+		{`<meta a charset= utf-8>`, "utf-8"},
+		{`<META CONTENT="x"></meta>t<meta http-equiv='Content-Type' content='text/html; charset=UTF-8'>`, "UTF-8"},
+		{`<p>t</p>`, ""},
+		{`<meta name="a" content="charset=utf-8">`, "utf-8"},
+		{`<div x<meta charset=latin1>t</div>`, "latin1"},
+		{`<meta charset=-_.:9>`, "-_.:9"},
+		{`<meta charset==utf-8>`, ""},
+		{`<meta charset="utf-8`, "utf-8"},
+		{"<meta charset\tutf-8>", ""},
+		{`<meta charset= utf-8>`, "utf-8"},
+		{`<meta charset = utf-8>`, "utf-8"},
+		{`<meta charset=utf-8 ></p>`, "utf-8"},
+		{`<meta charset='utf-8'>`, "utf-8"},
+		{`<meta`, ""},
+		{`<meta charset`, ""},
+		{`<meta charset=`, ""},
+		{`<meta charset="`, ""},
+	} {
+		document := []byte(c[0])
+		from, to, ok := metaCharsetRange(document)
+		got := ""
+		if ok {
+			got = string(document[from:to])
+		}
+		if got != c[1] {
+			t.Errorf("the label of %s is %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// The charset of an HTML document is read in proportion to its size: with no `<meta>` in it, with
+// many that have no `charset`, and with one tag that holds many `<meta`.
+func TestTheCharsetIsReadInProportionToTheDocument(t *testing.T) {
+	for _, c := range []struct{ name, tag string }{
+		{"a document of inputs", `<input name="f">`},
+		{"a document of paragraphs", `<p class="c">t</p>`},
+		{"a document of metas without a charset", `<meta name="a" content="b">`},
+		{"a document of charsets that lead nowhere", `<p charset = >`},
+	} {
+		workGrowsInProportion(t, c.name, 20000, func(n int) func() {
+			document := []byte(strings.Repeat(c.tag, n))
+			return func() { contentCharset(document) }
+		})
+	}
+	workGrowsInProportion(t, "one tag of many metas", 20000, func(n int) func() {
+		document := []byte(strings.Repeat("<meta", n) + ">")
+		return func() { contentCharset(document) }
+	})
+}

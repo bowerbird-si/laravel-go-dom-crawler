@@ -5,8 +5,11 @@ package domcrawler
 
 import (
 	"reflect"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/net/html"
 )
@@ -125,7 +128,7 @@ func TestFormattingElementsKeepTheirAttributeOrder(t *testing.T) {
 // Only a formatting element with two attributes or more is ranked, by its tag and nothing else.
 func TestThePassRanksAFormattingElementByItsTag(t *testing.T) {
 	source := `<p class="a b"><A HREF="/x" class="c">t</a><i>x</i></p>`
-	want := `<p class="a b"><a zz0href="/x" zz1class="c">t</a><i>x</i></p>`
+	want := `<p class="a b"><a zzzzzz0href="/x" zzzzzz1class="c">t</a><i>x</i></p>`
 	if scan := scanHTML(source, true, unbounded); scan.source != want || !scan.ranked {
 		t.Errorf("the pass over %s gives %s, %v; want %s, true", source, scan.source, scan.ranked, want)
 	}
@@ -135,9 +138,71 @@ func TestThePassRanksAFormattingElementByItsTag(t *testing.T) {
 	// Behind a rewritten tag every other token is written once and as it stands in the document;
 	// the attributes of a ranked one are written as the tokenizer reads their names.
 	source = `<p><b A="1" B="2">x</b><article XML:lang="en" C="3"><i D="4" E="5">y</i> &amp; <u>F="6"</u>`
-	want = `<p><b zz0a="1" zz1b="2">x</b><article XML:lang="en" C="3"><i zz0d="4" zz1e="5">y</i> &amp; <u>F="6"</u>`
+	want = `<p><b zzzzzz0a="1" zzzzzz1b="2">x</b><article XML:lang="en" C="3"><i zzzzzz0d="4" zzzzzz1e="5">y</i> &amp; <u>F="6"</u>`
 	if scan := scanHTML(source, true, unbounded); scan.source != want {
 		t.Errorf("the pass over %s gives %s; want %s", source, scan.source, want)
+	}
+}
+
+// The marker the pass writes is a run of one letter the document holds in neither case, the
+// first of a few; a document that holds all of them gets none.
+func TestTheMarkerIsARunTheDocumentHoldsNowhere(t *testing.T) {
+	for _, c := range []struct {
+		text  string
+		found bool
+	}{
+		{"", false}, {"zzzzz", false}, {"zzzzzz", true}, {"zzZzZz", true}, {"ZZZZZZ", true},
+		{"ab zzzzz zz", false}, {"azzzzzzb", true}, {"z z z z z z", false}, {"zzzz-zzzz", false},
+		{strings.Repeat("az", 100), false}, {"\x00zzzzzz\xff", true}, {strings.Repeat("aZ", 100) + "zzzzz", true},
+	} {
+		if got := runOf(c.text, 'z', 6); got != c.found {
+			t.Errorf("runOf(%q, 'z', 6) = %v", c.text, got)
+		}
+	}
+	for _, c := range [][2]string{
+		{`<p>t</p>`, "zzzzzz"},
+		{`<p>zzzzzz</p>`, "qqqqqq"},
+		{`<p ZZzzZZ QQQQQQ>x`, "xxxxxx"},
+		{`<p zzzzzz qqqqqq xxxxxx JjjjjJ vvvvvv>`, ""},
+	} {
+		if got := markerPrefix(c[0]); got != c[1] {
+			t.Errorf("the marker for %s is %q; want %q", c[0], got, c[1])
+		}
+	}
+	// With no marker nothing is written: the pass gives the document as it stands.
+	source := `<table><caption>c<th id="t">x</th></table><b zzzzzz qqqqqq xxxxxx jjjjjj vvvvvv c="1" a="2">t</b>`
+	scan := scanHTML(source, true, unbounded)
+	if scan.marker != "" || scan.ranked || scan.cells || scan.source != source {
+		t.Errorf("without a marker the pass gives %q, marker %q, ranked %v, cells %v", scan.source, scan.marker, scan.ranked, scan.cells)
+	}
+}
+
+// Nothing the document says is taken for what the pass wrote: a name shaped as a rank, a `td`
+// that holds the name the pass gives a `th` it wrote, and text that holds a rank's shape stay as
+// they are, and the formatting element keeps the order of its attributes. The answers are PHP
+// 8.5's.
+func TestWhatTheDocumentSaysIsNotWhatThePassWrote(t *testing.T) {
+	for _, c := range [][2]string{
+		{`<div zz0a="1">x</div>`, `<html><head></head><body><div zz0a="1">x</div></body></html>`},
+		{`<div zz0a="1" zz1b="2">x</div>`, `<html><head></head><body><div zz0a="1" zz1b="2">x</div></body></html>`},
+		{`<b zz0x="1">x</b>`, `<html><head></head><body><b zz0x="1">x</b></body></html>`},
+		{`<table><tr><td zz-th="">x</td></tr></table>`, `<html><head></head><body><table><tbody><tr><td zz-th="">x</td></tr></tbody></table></body></html>`},
+		{`<table><tr><td zz-th="" class="k">x</td></tr></table>`, `<html><head></head><body><table><tbody><tr><td zz-th="" class="k">x</td></tr></tbody></table></body></html>`},
+		{`<svg><a zz0q="1">x</a></svg>`, `<html><head></head><body><svg><a zz0q="1">x</a></svg></body></html>`},
+		{`<p><b c="1" a="2">zz1a</b></p>`, `<html><head></head><body><p><b c="1" a="2">zz1a</b></p></body></html>`},
+		{`<p><b c="1" a="2">Zz1a</b></p>`, `<html><head></head><body><p><b c="1" a="2">Zz1a</b></p></body></html>`},
+		// A document that holds the first marker, in a name or in text, gets the next.
+		{`<b zzzzzz0x="1" y="2">t</b>`, `<html><head></head><body><b zzzzzz0x="1" y="2">t</b></body></html>`},
+		{`<b c="1" a="2">zzzzzz</b>`, `<html><head></head><body><b c="1" a="2">zzzzzz</b></body></html>`},
+		{`<p><b c="1" a="2">qQqQqQ</b></p>`, `<html><head></head><body><p><b c="1" a="2">qQqQqQ</b></p></body></html>`},
+		{`<table><caption>zzzzzz<th id="t">x</th></table>`, `<html><head></head><body><table><caption>zzzzzz</caption><tbody><tr><th id="t">x</th></tr></tbody></table></body></html>`},
+		{`<table><caption>c<th zz-th="" id="t">x</th></table>`, `<html><head></head><body><table><caption>c</caption><tbody><tr><th zz-th="" id="t">x</th></tr></tbody></table></body></html>`},
+		{`<table><tr><td zzzzzz-th="">x</td></tr></table>`, `<html><head></head><body><table><tbody><tr><td zzzzzz-th="">x</td></tr></tbody></table></body></html>`},
+		{`<table><tr><td qqqqqq-th="">x</td></tr></table><b zzzzzz c="1" a="2">t</b>`, `<html><head></head><body><table><tbody><tr><td qqqqqq-th="">x</td></tr></tbody></table><b zzzzzz="" c="1" a="2">t</b></body></html>`},
+	} {
+		if got := htmlSaved(t, c[0]); got != c[1] {
+			t.Errorf("%s\n is saved as %s\n want          %s", c[0], got, c[1])
+		}
 	}
 }
 
@@ -231,16 +296,70 @@ func TestATagTheParserReadsAsTextIsNotRanked(t *testing.T) {
 	if err != nil || !scan.ranked {
 		t.Fatalf("the ranked tree: %v, ranked %v", err, scan.ranked)
 	}
-	if !ranksLeak(ranked) {
+	if !markerLeak(ranked, scan.marker) {
 		t.Fatalf("the ranked tree does not show that the tag is text:\n %s", renderText(ranked))
 	}
 	doc, err := parseHTMLString(source, DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := doc.DocumentElement.OuterHTML(); !strings.Contains(got, `&gt; &lt;b a="1" c="2"&gt;`) || strings.Contains(got, rankPrefix) {
+	if got := doc.DocumentElement.OuterHTML(); !strings.Contains(got, `&gt; &lt;b a="1" c="2"&gt;`) || strings.Contains(got, scan.marker) {
 		t.Errorf("saved as %s\n want the section as text, and no rank", got)
 	}
+}
+
+// workGrowsInProportion times what make(n) gives back run, for n and for 4n, and fails when the
+// larger takes more than ten times the smaller: work that grows with the square would take
+// sixteen. A slow machine or a loaded CI run makes both slower alike. The best of a few runs is
+// taken, with garbage collection off while timing, as that would not grow with n alike.
+func workGrowsInProportion(t *testing.T, name string, n int, make func(n int) func()) {
+	t.Helper()
+	percent := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(percent)
+	best := func(n int) time.Duration {
+		run := make(n)
+		best := time.Hour
+		for range 3 {
+			start := time.Now()
+			run()
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	if small, large := best(n), best(4*n); large > 10*small {
+		t.Errorf("%s: %d take %v and %d take %v, more than ten times as much", name, n, small, 4*n, large)
+	}
+}
+
+// The work of matching the tags the pass left alone grows with the tree, and with the attributes
+// of a tag, not with their product.
+func TestSuspectsAreMatchedInProportionToTheTree(t *testing.T) {
+	// n elements that match no tag stand below 2n tags the pass left alone.
+	workGrowsInProportion(t, "elements that match no tag", 8000, func(n int) func() {
+		scan := &htmlScan{suspects: make([][]html.Attribute, 2*n)}
+		for index := range scan.suspects {
+			scan.suspects[index] = []html.Attribute{{Key: "b", Val: "1"}, {Key: "c", Val: "2"}}
+		}
+		root := &html.Node{Type: html.ElementNode, Data: "body"}
+		for range n {
+			root.AppendChild(&html.Node{Type: html.ElementNode, Data: "a", Attr: []html.Attribute{{Key: "d", Val: "1"}, {Key: "e", Val: "2"}}})
+		}
+		return func() { scan.restoreSuspects(root) }
+	})
+	// An element with n attributes takes the one tag, which has them in the other order.
+	workGrowsInProportion(t, "a tag with many attributes", 6000, func(n int) func() {
+		written := make([]html.Attribute, n)
+		for index := range written {
+			written[index] = html.Attribute{Key: "a" + strconv.Itoa(index), Val: "v" + strconv.Itoa(index)}
+		}
+		attr := make([]html.Attribute, n)
+		for index := range attr {
+			attr[n-1-index] = written[index]
+		}
+		scan := &htmlScan{suspects: [][]html.Attribute{written}}
+		root := &html.Node{Type: html.ElementNode, Data: "a", Attr: attr}
+		return func() { scan.restoreSuspects(root) }
+	})
 }
 
 // renderText is the text of the tree's text nodes, one per line.

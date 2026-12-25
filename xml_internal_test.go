@@ -3,7 +3,9 @@ package domcrawler
 // How the XML reader keeps a document, as libxml2 reads it for PHP 8.5's `DOMDocument::loadXML()`.
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -220,4 +222,30 @@ func TestWhatXMLNamespacesForbidsIsRefused(t *testing.T) {
 			t.Errorf("saved(%s) = %s, want %s", c[0], got, c[1])
 		}
 	}
+}
+
+// An XML document is read in proportion to its size, with prefixed names and under many
+// namespace declarations.
+func TestXMLIsReadInProportionToItsSize(t *testing.T) {
+	limits := DefaultLimits()
+	workGrowsInProportion(t, "an XML document of prefixed elements", 5000, func(n int) func() {
+		document := `<r xmlns:p="urn:p">` + strings.Repeat(`<p:e a="1">t</p:e>`, n) + `</r>`
+		return func() {
+			if _, err := parseXMLDocument(document, limits); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	workGrowsInProportion(t, "an XML document under many namespace declarations", 1500, func(n int) func() {
+		var declarations strings.Builder
+		for i := range n {
+			fmt.Fprintf(&declarations, ` xmlns:p%d="urn:%d"`, i, i)
+		}
+		document := "<r" + declarations.String() + ">" + strings.Repeat(`<p1:e/>`, n) + `</r>`
+		return func() {
+			if _, err := parseXMLDocument(document, limits); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
 }

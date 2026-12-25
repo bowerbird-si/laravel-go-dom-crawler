@@ -107,7 +107,7 @@ See [Getting started](docs/getting-started.md), [Laravel integration](docs/larav
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-104 tests · 331 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+114 tests · 331 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

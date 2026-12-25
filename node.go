@@ -74,7 +74,10 @@ type Document struct {
 	// numericCharRefs makes the serializer write characters beyond ASCII as `&#xHH;`: libxml2
 	// does so for an XML document whose declaration names no encoding.
 	numericCharRefs bool
-	limits          Limits
+	// firstLegends holds the first `legend` element of each element that has one, as the tree
+	// is linked and unlinked: where the `disabled` of a fieldset ends.
+	firstLegends map[*Node]*Node
+	limits       Limits
 }
 
 // Limits returns the safety limits this document was parsed under.
@@ -210,6 +213,9 @@ type Node struct {
 	// unbound holds the prefixes the element declares with no URI, `xmlns:p=""`: the XML reader
 	// takes those for a namespace of no name, which binds the prefix here and below it.
 	unbound []string
+	// declaredURIs is what the element declares for each of its prefixes when it declares many:
+	// the URI, an empty one for a prefix bound to no namespace.
+	declaredURIs map[string]string
 
 	Parent      *Node
 	FirstChild  *Node
@@ -235,6 +241,9 @@ func (n *Node) AppendChild(child *Node) {
 		n.FirstChild = child
 	}
 	n.LastChild = child
+	if child.Type == ElementNode && child.Name == "legend" {
+		n.noteLegend(child)
+	}
 }
 
 func (n *Node) removeChild(child *Node) {
@@ -251,6 +260,9 @@ func (n *Node) removeChild(child *Node) {
 	child.Parent = nil
 	child.PrevSibling = nil
 	child.NextSibling = nil
+	if child.Type == ElementNode && child.Name == "legend" {
+		n.forgetLegend(child)
+	}
 }
 
 // detach takes n out of its parent's list of children, if it has one.
@@ -445,10 +457,8 @@ func (n *Node) LookupNamespaceURI(prefix string) (string, bool) {
 		if cur.Type != ElementNode {
 			continue
 		}
-		for i := range cur.NsDecls {
-			if cur.NsDecls[i].Prefix == prefix && cur.NsDecls[i].URI != "" {
-				return cur.NsDecls[i].URI, true
-			}
+		if uri, declared := cur.ownDeclaration(prefix); declared && uri != "" {
+			return uri, true
 		}
 		if cur.Prefix == prefix && cur.NamespaceURI != "" {
 			return cur.NamespaceURI, true
@@ -468,7 +478,13 @@ func (n *Node) namespacesInScope() []NsDecl {
 	for cur := n; cur != nil; cur = cur.Parent {
 		chain = append(chain, cur)
 	}
-	list := []NsDecl{{Prefix: "xml", URI: xmlNamespaceURI}}
+	// found holds the last declaration of each prefix, by that prefix's first declaration, and
+	// last where among the declarations it stands: the list is by that, as moving a declaration
+	// to the end leaves it.
+	places := map[string]int{}
+	var found []NsDecl
+	var last []int
+	count := 0
 	for i := len(chain) - 1; i >= 0; i-- {
 		declarations := chain[i].NsDecls
 		for j := len(declarations) - 1; j >= 0; j-- {
@@ -476,13 +492,28 @@ func (n *Node) namespacesInScope() []NsDecl {
 			if decl.Prefix == "xml" {
 				continue
 			}
-			for place := range list {
-				if list[place].Prefix == decl.Prefix {
-					list = append(list[:place], list[place+1:]...)
-					break
-				}
+			if at, seen := places[decl.Prefix]; seen {
+				found[at], last[at] = decl, count
+			} else {
+				places[decl.Prefix] = len(found)
+				found = append(found, decl)
+				last = append(last, count)
 			}
-			list = append(list, decl)
+			count++
+		}
+	}
+	list := make([]NsDecl, 0, count+1)
+	list = append(list, NsDecl{Prefix: "xml", URI: xmlNamespaceURI})
+	byLast := make([]int, count)
+	for index := range byLast {
+		byLast[index] = -1
+	}
+	for at, place := range last {
+		byLast[place] = at
+	}
+	for _, at := range byLast {
+		if at >= 0 {
+			list = append(list, found[at])
 		}
 	}
 	return list

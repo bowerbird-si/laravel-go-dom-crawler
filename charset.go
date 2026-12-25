@@ -406,18 +406,43 @@ func sniffHTML(bytes []byte) string {
 // metaCharsetRange is where the first `<meta … charset=…>` in content has its label: what PHP
 // finds with `/(<meta[^>]+charset *= *["']?)([a-zA-Z\-0-9_:.]+)/i`, wherever it stands, also
 // inside a tag the HTML parser would not treat as `<meta>`.
+//
+// The pattern matches in the stretch up to the next `>` when its first `<meta` has the last
+// `charset` the rest of the pattern follows behind it: a later `<meta` of the stretch has none
+// that the first one has not. The document is read once: what was looked for is looked for again
+// only from where it was found, so that a document of many tags costs what its size is.
 func metaCharsetRange(bytes []byte) (from, to int, ok bool) {
-	start := 0
-	for {
-		at, found := findCI(bytes, start, "<meta")
-		if !found {
-			return 0, 0, false
+	nextMeta, hasMeta := findCI(bytes, 0, "<meta")
+	nextCharset, hasCharset := findCI(bytes, 0, "charset")
+	for start := 0; start < len(bytes); {
+		end := len(bytes)
+		if i := indexByte(bytes[start:], '>'); i >= 0 {
+			end = start + i
 		}
-		if from, to, ok = metaCharset(bytes, at+len("<meta")); ok {
-			return from, to, true
+		firstMeta := -1
+		lastFrom, lastTo, lastCharset := 0, 0, -1
+		for hasMeta && nextMeta < end {
+			if firstMeta < 0 {
+				firstMeta = nextMeta
+			}
+			if nextMeta, hasMeta = findCI(bytes, nextMeta+1, "<meta"); !hasMeta {
+				break
+			}
 		}
-		start = at + 1
+		for hasCharset && nextCharset < end {
+			if labelFrom, labelTo, follows := charsetTail(bytes, nextCharset, end); follows {
+				lastFrom, lastTo, lastCharset = labelFrom, labelTo, nextCharset
+			}
+			if nextCharset, hasCharset = findCI(bytes, nextCharset+1, "charset"); !hasCharset {
+				break
+			}
+		}
+		if firstMeta >= 0 && lastCharset >= firstMeta+len("<meta")+1 {
+			return lastFrom, lastTo, true
+		}
+		start = end + 1
 	}
+	return 0, 0, false
 }
 
 // prescanMetaCharset is the charset of the first `<meta … charset=…>` in head, past its comments:
@@ -464,65 +489,72 @@ func prescanMetaCharset(head []byte) (string, bool) {
 }
 
 // metaCharset is where the pattern finds its label in the `<meta` tag whose name ends at body, if
-// the tag has one.
+// the tag has one: behind the last `charset` before what closes the tag.
 func metaCharset(bytes []byte, body int) (from, to int, ok bool) {
 	end := len(bytes)
 	if i := indexByte(bytes[body:], '>'); i >= 0 {
 		end = body + i
 	}
-	var candidates []int
-	at := body + 1
-	for {
+	for at := body + 1; ; {
 		found, hit := findCI(bytes, at, "charset")
 		if !hit || found >= end {
-			break
+			return from, to, ok
 		}
-		candidates = append(candidates, found)
+		if labelFrom, labelTo, follows := charsetTail(bytes, found, end); follows {
+			from, to, ok = labelFrom, labelTo, true
+		}
 		at = found + 1
 	}
-	// `[^>]+` is greedy, so the last `charset` that the rest of the pattern follows wins.
-	for i := len(candidates) - 1; i >= 0; i-- {
-		at := candidates[i] + len("charset")
-		at = skipSpaces(bytes, at, end)
-		if at >= len(bytes) || bytes[at] != '=' {
-			continue
-		}
-		at = skipSpaces(bytes, at+1, end)
-		if at < end && (bytes[at] == '"' || bytes[at] == '\'') {
-			at++
-		}
-		start := at
-		for at < end && (isASCIIAlphanumeric(bytes[at]) || bytes[at] == '-' || bytes[at] == '_' || bytes[at] == ':' || bytes[at] == '.') {
-			at++
-		}
-		if at > start {
-			return start, at, true
-		}
+}
+
+// charsetTail is where the label of a `charset` at charset stands when the rest of PHP's pattern
+// follows it up to end: ` *= *["']?` and a name of ASCII letters, digits, `-`, `_`, `:` and `.`.
+func charsetTail(bytes []byte, charset, end int) (from, to int, ok bool) {
+	at := skipSpaces(bytes, charset+len("charset"), end)
+	if at >= end || bytes[at] != '=' {
+		return 0, 0, false
+	}
+	at = skipSpaces(bytes, at+1, end)
+	if at < end && (bytes[at] == '"' || bytes[at] == '\'') {
+		at++
+	}
+	start := at
+	for at < end && (isASCIIAlphanumeric(bytes[at]) || bytes[at] == '-' || bytes[at] == '_' || bytes[at] == ':' || bytes[at] == '.') {
+		at++
+	}
+	if at > start {
+		return start, at, true
 	}
 	return 0, 0, false
 }
 
 // findCI is where needle (ASCII) next occurs in bytes[from:], ignoring the case of ASCII letters.
+// Each byte is looked at once.
 func findCI(bytes []byte, from int, needle string) (int, bool) {
 	if from < 0 {
 		from = 0
 	}
 	rest := bytes[from:]
-	for at := 0; at+len(needle) <= len(rest); {
-		skip := indexByte(rest[at:], needle[0])
-		upper := indexByte(rest[at:], needle[0]+'A'-'a')
-		if skip < 0 || upper >= 0 && upper < skip {
-			skip = upper
+	low, high := needle[0], otherCase(needle[0])
+	for at := 0; at+len(needle) <= len(rest); at++ {
+		if first := rest[at]; first == low || first == high {
+			if asciiEqualFold(rest[at:at+len(needle)], needle) {
+				return from + at, true
+			}
 		}
-		if skip < 0 || at+skip+len(needle) > len(rest) {
-			break
-		}
-		if asciiEqualFold(rest[at+skip:at+skip+len(needle)], needle) {
-			return from + at + skip, true
-		}
-		at += skip + 1
 	}
 	return 0, false
+}
+
+// otherCase is the ASCII letter in its other case; any other byte as it is.
+func otherCase(c byte) byte {
+	switch {
+	case c >= 'a' && c <= 'z':
+		return c - 'a' + 'A'
+	case c >= 'A' && c <= 'Z':
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 // findBytes is where needle next occurs in bytes[from:].

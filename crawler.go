@@ -782,6 +782,7 @@ func (c *Crawler) Evaluate(xpath string) (EvaluateResult, error) {
 
 	// The kind of the first result decides: a node-set takes the node-sets of every node and
 	// drops the scalars, a scalar takes the scalars and drops the node-sets.
+	everywhere := c.namespacesEverywhere(prefixes)
 	evaluation := newXPEvalCtx(c.document)
 	var nodeResults []CrawlerNode
 	gotNodes := false
@@ -789,7 +790,7 @@ func (c *Crawler) Evaluate(xpath string) (EvaluateResult, error) {
 	var scalars []any
 
 	for _, node := range c.nodes {
-		value, err := evaluation.evaluate(expr, crawlerNodeRef(node), c.namespacesForNode(node, prefixes))
+		value, err := evaluation.evaluate(expr, crawlerNodeRef(node), c.namespacesForNode(node, everywhere, prefixes))
 		if err != nil {
 			return EvaluateResult{}, err
 		}
@@ -1170,11 +1171,12 @@ func (c *Crawler) filterRelativeXPath(xpath string) (*Crawler, error) {
 	}
 	prefixes := findNamespacePrefixes(xpath)
 
+	everywhere := c.namespacesEverywhere(prefixes)
 	evaluation := newXPEvalCtx(c.document)
 	var matched []CrawlerNode
 	seen := map[CrawlerNode]bool{}
 	for _, node := range c.nodes {
-		value, err := evaluation.evaluate(expr, crawlerNodeRef(node), c.namespacesForNode(node, prefixes))
+		value, err := evaluation.evaluate(expr, crawlerNodeRef(node), c.namespacesForNode(node, everywhere, prefixes))
 		if err != nil {
 			return nil, err
 		}
@@ -1204,7 +1206,7 @@ func (c *Crawler) matchingNodes(selector string, root CrawlerNode) ([]CrawlerNod
 		return nil, err
 	}
 	prefixes := findNamespacePrefixes(xpath)
-	value, err := newXPEvalCtx(c.document).evaluate(expr, xpNodeRef{kind: refNode, node: root.Node}, c.namespacesForNode(root, prefixes))
+	value, err := newXPEvalCtx(c.document).evaluate(expr, xpNodeRef{kind: refNode, node: root.Node}, c.namespacesForNode(root, c.namespacesEverywhere(prefixes), prefixes))
 	if err != nil {
 		return nil, err
 	}
@@ -1219,27 +1221,47 @@ func (c *Crawler) matchingNodes(selector string, root CrawlerNode) ([]CrawlerNod
 	return out, nil
 }
 
-// namespacesForNode is what the prefixes of an expression are bound to for a node: what the
-// document declares around it, else what was registered, else what the document declares anywhere
-// under the default prefix.
-func (c *Crawler) namespacesForNode(node CrawlerNode, prefixes []string) map[string]string {
+// namespacesEverywhere is what the prefixes of an expression are bound to where the scope of a
+// node binds them nowhere: what was registered, else what the document declares anywhere under
+// the default prefix. It is the same for every node of a document, and read once per expression.
+func (c *Crawler) namespacesEverywhere(prefixes []string) map[string]string {
+	if len(prefixes) == 0 {
+		return nil
+	}
 	resolved := map[string]string{}
-	// PHP resolves the namespace of an attribute node in the scope of the element owning it.
-	inDocument := !node.IsAttribute() && node.Node != nil && node.Node.Type == DocumentNode
 	for _, prefix := range prefixes {
-		if !inDocument {
-			if uri, ok := node.Node.LookupNamespaceURI(prefix); ok {
-				resolved[prefix] = uri
-				continue
-			}
-		}
 		if uri, registered := c.namespaces[prefix]; registered {
 			resolved[prefix] = uri
-			continue
-		}
-		if uri, found := c.document.discoverNamespace(prefix, c.defaultNamespacePrefix); found {
+		} else if uri, found := c.document.discoverNamespace(prefix, c.defaultNamespacePrefix); found {
 			resolved[prefix] = uri
 		}
+	}
+	return resolved
+}
+
+// namespacesForNode is what the prefixes of an expression are bound to for a node: what the
+// document declares around it, else everywhere, as [Crawler.namespacesEverywhere] has it. PHP
+// resolves the namespace of an attribute node in the scope of the element owning it.
+func (c *Crawler) namespacesForNode(node CrawlerNode, everywhere map[string]string, prefixes []string) map[string]string {
+	if len(prefixes) == 0 || node.Node == nil || (!node.IsAttribute() && node.Node.Type == DocumentNode) {
+		return everywhere
+	}
+	var resolved map[string]string
+	for _, prefix := range prefixes {
+		uri, ok := node.Node.LookupNamespaceURI(prefix)
+		if !ok || uri == everywhere[prefix] {
+			continue
+		}
+		if resolved == nil {
+			resolved = make(map[string]string, len(everywhere)+1)
+			for prefix, uri := range everywhere {
+				resolved[prefix] = uri
+			}
+		}
+		resolved[prefix] = uri
+	}
+	if resolved == nil {
+		return everywhere
 	}
 	return resolved
 }

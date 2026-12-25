@@ -4,6 +4,7 @@ package domcrawler
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"strconv"
@@ -516,4 +517,99 @@ func TestRelativeActionWithoutABaseURINamesAbstractUriElement(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %s", err, want)
 	}
+}
+
+// The `disabled` of a fieldset ends at its first `legend`, wherever the legend stands among the
+// fieldset's children and however many fields lie in it: which legend is the first is kept with
+// the tree as it changes, and an element without a document has its children read.
+func TestADisabledFieldsetEndsAtItsFirstLegend(t *testing.T) {
+	doc, err := parseHTMLString(`<form><fieldset disabled><i></i><legend><input name="first"></legend><legend><input name="second"></legend><input name="after"></fieldset></form>`, DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	find := func(name string) *Node {
+		var found *Node
+		var visit func(*Node)
+		visit = func(n *Node) {
+			if n.Type == ElementNode && n.GetAttribute("name") == name {
+				found = n
+			}
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				visit(c)
+			}
+		}
+		visit(doc.Root)
+		return found
+	}
+	first, second, after := find("first"), find("second"), find("after")
+	disabled := func() [3]bool {
+		return [3]bool{isNodeDisabled(first), isNodeDisabled(second), isNodeDisabled(after)}
+	}
+	firstLegend, fieldset := first.Parent, first.Parent.Parent
+	for _, c := range []struct {
+		change func()
+		want   [3]bool
+	}{
+		{func() {}, [3]bool{false, true, true}},
+		// Without the first legend the next one is the first, and what it held is in no fieldset.
+		{func() { fieldset.removeChild(firstLegend) }, [3]bool{false, false, true}},
+		// Appended again it is the last legend, which does not end the fieldset's `disabled`.
+		{func() { fieldset.AppendChild(firstLegend) }, [3]bool{true, false, true}},
+		{func() { fieldset.removeChild(second.Parent) }, [3]bool{false, false, true}},
+	} {
+		c.change()
+		if got := disabled(); got != c.want {
+			t.Errorf("disabled = %v, want %v", got, c.want)
+		}
+	}
+
+	bare := &Node{Type: ElementNode, Name: "fieldset", Attrs: []Attr{{Name: "disabled"}}}
+	other := &Node{Type: ElementNode, Name: "input"}
+	bare.AppendChild(other)
+	if !isNodeDisabled(other) {
+		t.Errorf("an input of a disabled fieldset without a document is not disabled")
+	}
+	bare.AppendChild(&Node{Type: ElementNode, Name: "legend"})
+	if !isNodeDisabled(other) {
+		t.Errorf("with a legend after it, the input is still disabled")
+	}
+	inside := &Node{Type: ElementNode, Name: "input"}
+	bare.LastChild.AppendChild(inside)
+	if isNodeDisabled(inside) {
+		t.Errorf("an input in the first legend of a disabled fieldset is disabled")
+	}
+}
+
+// The values of a form are read in proportion to it under a disabled fieldset, and its fields
+// are removed in the time PHP's `unset()` takes whatever the form holds.
+func TestFormWorkGrowsInProportionToTheForm(t *testing.T) {
+	workGrowsInProportion(t, "the values of a form in a disabled fieldset", 4000, func(n int) func() {
+		var page strings.Builder
+		page.WriteString(`<form method="get"><fieldset disabled>` + strings.Repeat("<i></i>", n) + "<legend>")
+		for i := range n {
+			fmt.Fprintf(&page, `<input name="f%d" value="v">`, i)
+		}
+		page.WriteString("</legend></fieldset></form>")
+		form := formOf(t, page.String())
+		return func() { form.OrderedValues() }
+	})
+	workGrowsInProportion(t, "the fields of a form removed one by one", 4000, func(n int) func() {
+		var page strings.Builder
+		page.WriteString("<form>")
+		for i := range n {
+			fmt.Fprintf(&page, `<input name="f%d">`, i)
+		}
+		page.WriteString("</form>")
+		return func() {
+			form := formOf(t, page.String())
+			for i := range n {
+				if err := form.Remove("f" + strconv.Itoa(i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(form.All()) != 0 {
+				t.Fatalf("%d fields are left", len(form.All()))
+			}
+		}
+	})
 }

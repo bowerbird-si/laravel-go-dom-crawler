@@ -878,15 +878,7 @@ func (c *xpEvalCtx) compareEq(left, right xpVal, negate bool) bool {
 
 	switch {
 	case left.kind == xpValNodeSet && right.kind == xpValNodeSet:
-		for _, a := range left.nodes {
-			sa := c.stringValueOf(a)
-			for _, b := range right.nodes {
-				if eq(sa, c.stringValueOf(b)) {
-					return true
-				}
-			}
-		}
-		return false
+		return c.nodeSetsEqual(left.nodes, right.nodes, negate)
 	case left.kind == xpValNodeSet || right.kind == xpValNodeSet:
 		set, other := left, right
 		if left.kind != xpValNodeSet {
@@ -915,6 +907,66 @@ func (c *xpEvalCtx) compareEq(left, right xpVal, negate bool) bool {
 		return eqNum(c.toNumber(left), c.toNumber(right))
 	}
 	return eq(c.toString(left), c.toString(right))
+}
+
+// nodeSetsEqual tells whether the string value of a node of one set equals that of a node of the
+// other, or differs from it with differ. Each value is read once: the sets are not read pair by
+// pair.
+func (c *xpEvalCtx) nodeSetsEqual(left, right []xpNodeRef, differ bool) bool {
+	if len(left) == 0 || len(right) == 0 {
+		return false
+	}
+	first := c.stringValueOf(left[0])
+	oneValue := func(nodes []xpNodeRef) bool {
+		for _, node := range nodes {
+			if c.stringValueOf(node) != first {
+				return false
+			}
+		}
+		return true
+	}
+	// Two values differ unless every value of both sets is the same one.
+	if differ {
+		return !(oneValue(left) && oneValue(right))
+	}
+	values := map[string]bool{first: true}
+	for _, node := range left[1:] {
+		values[c.stringValueOf(node)] = true
+	}
+	for _, node := range right {
+		if values[c.stringValueOf(node)] {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeSetsOrdered tells whether the number of a node of one set compares with that of a node of
+// the other set: `<` and `<=` ask whether the least of the left is below the greatest of the
+// right, `>` and `>=` the other way round. A value that is not a number compares with nothing.
+func (c *xpEvalCtx) nodeSetsOrdered(left, right []xpNodeRef, op xpBinaryOp) bool {
+	leastAndMost := func(nodes []xpNodeRef) (least, most float64) {
+		least, most = math.Inf(1), math.Inf(-1)
+		for _, node := range nodes {
+			if value := parseXPathNumber(c.stringValueOf(node)); !math.IsNaN(value) {
+				least, most = math.Min(least, value), math.Max(most, value)
+			}
+		}
+		return least, most
+	}
+	lLeast, lMost := leastAndMost(left)
+	rLeast, rMost := leastAndMost(right)
+	switch op {
+	case xpOpLt:
+		return lLeast < rMost
+	case xpOpLe:
+		return lLeast <= rMost
+	case xpOpGt:
+		return lMost > rLeast
+	case xpOpGe:
+		return lMost >= rLeast
+	}
+	return false
 }
 
 // compareRel compares two values with `<`, `<=`, `>` or `>=`.
@@ -948,15 +1000,7 @@ func (c *xpEvalCtx) compareRel(left, right xpVal, op xpBinaryOp) bool {
 	}
 	switch {
 	case left.kind == xpValNodeSet && right.kind == xpValNodeSet:
-		for _, a := range left.nodes {
-			na := parseXPathNumber(c.stringValueOf(a))
-			for _, b := range right.nodes {
-				if cmp(na, parseXPathNumber(c.stringValueOf(b))) {
-					return true
-				}
-			}
-		}
-		return false
+		return c.nodeSetsOrdered(left.nodes, right.nodes, op)
 	// Next to a node-set a boolean stays one: both sides are compared as booleans.
 	case left.kind == xpValNodeSet && right.kind == xpValBool, left.kind == xpValBool && right.kind == xpValNodeSet:
 		return cmpBool(c.toBool(left), c.toBool(right))
@@ -1060,10 +1104,7 @@ func (c *xpEvalCtx) evalFunction(name string, args []xpExpr, node xpNodeRef, pos
 			}
 			for _, id := range ids {
 				if element := c.doc.getElementByXmlID(id); element != nil {
-					ref := xpNodeRef{kind: refNode, node: element}
-					if !containsXPNode(found, ref) {
-						found = append(found, ref)
-					}
+					found = append(found, xpNodeRef{kind: refNode, node: element})
 				}
 			}
 		}
@@ -1262,15 +1303,6 @@ func (c *xpEvalCtx) firstArgOrContext(args []xpVal, context xpNodeRef) (target *
 	}
 	first := args[0].nodes[0]
 	return &first, nil
-}
-
-func containsXPNode(nodes []xpNodeRef, node xpNodeRef) bool {
-	for _, candidate := range nodes {
-		if candidate == node {
-			return true
-		}
-	}
-	return false
 }
 
 // xpathRound is XPath 1.0 `round()`: it rounds towards +infinity on ties.

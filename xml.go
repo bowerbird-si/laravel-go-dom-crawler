@@ -197,11 +197,13 @@ const xmlnsNamespaceURI = "http://www.w3.org/2000/xmlns/"
 // its namespace declarations, each namespace read from the declarations in scope, which are those
 // of the parent followed by the element's own.
 //
-// The tag starts at offset at of input. What XML Namespaces forbids on it is refused with the
-// position, as the Rust port's reader refuses it, where libxml2 reads on.
+// The tag starts at offset at of input, and parent is the element or the document it will be
+// linked to. What XML Namespaces forbids on it is refused with the position, as the Rust port's
+// reader refuses it, where libxml2 reads on.
 func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (*Node, error) {
 	name, written := startTag(tag)
 	// readerPos is where an offset in the tag stands in the document, as the reader reports it.
+	// It is read for an error alone: it counts the document up to the offset.
 	readerPos := func(offset int) string {
 		line, column := textPos(input, at+offset)
 		return strconv.Itoa(line) + ":" + strconv.Itoa(column)
@@ -209,7 +211,6 @@ func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (
 	if _, prefix, _ := splitName(name); prefix == "xmlns" {
 		return nil, xmlParse("the 'xmlns' prefix is used at %s, but it must not be", readerPos(1))
 	}
-	inScope := parent.namespacesInScope()
 	var own []NsDecl
 	var unbound []string
 	// declared is what the element declares, each prefix once, with the URI it gives it: an
@@ -249,17 +250,20 @@ func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (
 		}
 		own = append(own, NsDecl{Prefix: prefix, URI: uri})
 	}
-	bound := make([]NsDecl, 0, len(inScope)+len(own))
-	bound = append(bound, inScope...)
-	bound = append(bound, own...)
-	// namespaceOf is what the scope binds the prefix to, the nearest declaration first.
+
+	el := &Node{OwnerDocument: doc, Type: ElementNode, Name: name, NsDecls: own, unbound: unbound, LocalName: name}
+	// An element that declares many namespaces keeps them as a map too, so that a lookup
+	// below it does not read them all.
+	if len(declared) > manyNamespaces {
+		el.declaredURIs = declared
+	}
+	// The scope is read from the element up, the nearest declaration first: what each element
+	// declares is all it takes along.
 	namespaceOf := func(prefix string) (string, bool) {
-		for i := len(bound) - 1; i >= 0; i-- {
-			if bound[i].Prefix == prefix {
-				return bound[i].URI, true
-			}
+		if uri, ok := namespaceInScopeOn(el, parent, prefix); ok || prefix != "xml" {
+			return uri, ok
 		}
-		return "", false
+		return xmlNamespaceURI, true
 	}
 	// readerNamespace is the namespace the reader gives a prefix on this element: what the
 	// element declares, else what encloses it.
@@ -270,42 +274,21 @@ func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (
 		uri, _ := namespaceOf(prefix)
 		return uri
 	}
-	// boundToNothing tells whether the reader finds the prefix bound to no namespace: this
-	// element declares it with no URI, or the nearest element above that declares it does.
-	boundToNothing := func(prefix string) bool {
-		if _, here := declared[prefix]; here {
-			return true
-		}
-		for node := parent; node != nil; node = node.Parent {
-			for _, unboundPrefix := range node.unbound {
-				if unboundPrefix == prefix {
-					return true
-				}
-			}
-			for _, decl := range node.NsDecls {
-				if decl.Prefix == prefix {
-					return false
-				}
-			}
-		}
-		return false
-	}
 	// boundPrefix is the namespace of a prefix as libxml2 keeps it, or an error where the reader
-	// finds none; pos is where the prefixed name stands.
-	boundPrefix := func(prefix, pos string) (string, error) {
+	// finds none; at is where the prefixed name stands in the start tag.
+	boundPrefix := func(prefix string, at int) (string, error) {
 		if uri, ok := namespaceOf(prefix); ok && uri != "" {
 			return uri, nil
 		}
-		if boundToNothing(prefix) {
+		if boundToNothing(el, parent, prefix) {
 			return "", nil
 		}
-		return "", xmlParse("an unknown namespace prefix '%s' at %s", prefix, pos)
+		return "", xmlParse("an unknown namespace prefix '%s' at %s", prefix, readerPos(at))
 	}
 
-	el := &Node{OwnerDocument: doc, Type: ElementNode, Name: name, NsDecls: own, unbound: unbound, LocalName: name}
 	if hasPrefix, prefix, local := splitName(name); hasPrefix {
 		el.Prefix, el.LocalName = prefix, local
-		uri, err := boundPrefix(prefix, readerPos(1))
+		uri, err := boundPrefix(prefix, 1)
 		if err != nil {
 			return nil, err
 		}
@@ -328,15 +311,10 @@ func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (
 			expanded = [2]string{"", local}
 			// An attribute without a prefix has no namespace, whatever the default one in scope.
 			if prefix == "xml" {
-				if uri, ok := namespaceOf("xml"); ok {
-					copied.NamespaceURI = uri
-				} else {
-					copied.NamespaceURI = xmlNamespaceURI
-				}
+				copied.NamespaceURI = xmlNamespaceURI
 				expanded[0] = xmlNamespaceURI
 			} else {
-				pos := readerPos(attr.at)
-				uri, err := boundPrefix(prefix, pos)
+				uri, err := boundPrefix(prefix, attr.at)
 				if err != nil {
 					return nil, err
 				}
@@ -351,6 +329,62 @@ func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (
 		el.Attrs = append(el.Attrs, copied)
 	}
 	return el, nil
+}
+
+// manyNamespaces is how many namespaces an element declares before they are kept as a map as
+// well as in its lists.
+const manyNamespaces = 8
+
+// ownDeclaration is what the element declares for prefix: the URI, an empty one for `xmlns=""`
+// and for a prefix declared with no URI.
+func (n *Node) ownDeclaration(prefix string) (uri string, declared bool) {
+	if n.declaredURIs != nil {
+		uri, declared = n.declaredURIs[prefix]
+		return uri, declared
+	}
+	for i := len(n.NsDecls) - 1; i >= 0; i-- {
+		if n.NsDecls[i].Prefix == prefix {
+			return n.NsDecls[i].URI, true
+		}
+	}
+	for _, unboundPrefix := range n.unbound {
+		if unboundPrefix == prefix {
+			return "", true
+		}
+	}
+	return "", false
+}
+
+// namespaceInScopeOn is what the namespaces in scope bind prefix to on el, which is not linked
+// to parent yet: the nearest declaration of it, el's own first. A prefix declared with no URI
+// declares nothing there, as libxml2 drops it, and `xmlns=""` ends the default namespace.
+func namespaceInScopeOn(el, parent *Node, prefix string) (string, bool) {
+	for n := el; n != nil; n = elementAbove(el, parent, n) {
+		if uri, declared := n.ownDeclaration(prefix); declared && (uri != "" || prefix == "") {
+			return uri, true
+		}
+	}
+	return "", false
+}
+
+// boundToNothing tells whether the reader finds prefix bound to no namespace on el, which is not
+// linked to parent yet: el, or the nearest element above it, declares it with no URI.
+func boundToNothing(el, parent *Node, prefix string) bool {
+	for n := el; n != nil; n = elementAbove(el, parent, n) {
+		if uri, declared := n.ownDeclaration(prefix); declared {
+			return uri == ""
+		}
+	}
+	return false
+}
+
+// elementAbove is the next element up from n on the way from el, which is not linked to its
+// parent yet: parent after el, and the parent of any other.
+func elementAbove(el, parent, n *Node) *Node {
+	if n == el {
+		return parent
+	}
+	return n.Parent
 }
 
 // textPos is the line and column of the byte at offset in text, as the Rust port's reader counts

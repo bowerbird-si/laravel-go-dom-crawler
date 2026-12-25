@@ -17,6 +17,18 @@ func parseHTMLBytes(bytes []byte, charset string, limits Limits) (*Document, err
 	return parseHTMLString(decodeHTML(bytes, charset), limits)
 }
 
+// markerLeak tells whether a text node of the tree holds the marker: the document holds it
+// nowhere, so a start tag the pass wrote is character data to the parser.
+func markerLeak(root *html.Node, marker string) bool {
+	found := false
+	walkHTML(root, func(node *html.Node) {
+		if node.Type == html.TextNode && strings.Contains(node.Data, marker) {
+			found = true
+		}
+	})
+	return found
+}
+
 // parseHTMLString parses decoded UTF-8 HTML into a [Document]: the HTML5 tree, read as Symfony's
 // `copyFromHtml5ToDom()` reads it into a `DOMDocument`.
 func parseHTMLString(text string, limits Limits) (*Document, error) {
@@ -36,10 +48,10 @@ func parseHTMLString(text string, limits Limits) (*Document, error) {
 	if scan.exceeded {
 		return nil, limitExceeded("max_nodes", limits.MaxNodes)
 	}
-	if scan.ranked && ranksLeak(parsed) {
-		// A ranked start tag ended in a text node, where the parser read it as characters:
-		// markup that is no markup was ranked. Without a pass that writes anything the parser
-		// sorts the attributes of the formatting elements instead.
+	if (scan.ranked || scan.cells) && markerLeak(parsed, scan.marker) {
+		// A start tag the pass wrote ended in a text node, where the parser read it as
+		// characters: markup that is no markup was rewritten. Without a pass that writes
+		// anything the parser sorts the attributes of the formatting elements instead.
 		if parsed, scan, err = parseHTMLTree(text, false, 2*limits.MaxNodes); err != nil {
 			return nil, err
 		}

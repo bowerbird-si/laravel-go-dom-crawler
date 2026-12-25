@@ -947,21 +947,55 @@ func isNodeDisabled(node *Node) bool {
 
 func isInDisabledFieldset(child *Node) bool {
 	for parent := child.Parent; parent != nil; parent = parent.Parent {
-		if parent.Type == ElementNode && parent.Name == "fieldset" && parent.HasAttribute("disabled") {
-			var firstLegend *Node
-			for c := parent.FirstChild; c != nil; c = c.NextSibling {
-				if c.Type == ElementNode && c.Name == "legend" {
-					firstLegend = c
-					break
-				}
-			}
-			if firstLegend != child {
-				return true
-			}
+		if parent.Type == ElementNode && parent.Name == "fieldset" && parent.HasAttribute("disabled") &&
+			!(child.Type == ElementNode && child.Name == "legend" && parent.firstLegend() == child) {
+			return true
 		}
 		child = parent
 	}
 	return false
+}
+
+// firstLegend is the first `legend` element of n, which is where the `disabled` of a fieldset
+// ends: what the document keeps for it, or the children read in order for an element that has no
+// document.
+func (n *Node) firstLegend() *Node {
+	if doc := n.OwnerDocument; doc != nil {
+		return doc.firstLegends[n]
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == ElementNode && c.Name == "legend" {
+			return c
+		}
+	}
+	return nil
+}
+
+// noteLegend keeps child, a `legend` that was appended to n, as n's first where n had none.
+func (n *Node) noteLegend(child *Node) {
+	doc := n.OwnerDocument
+	if doc == nil || doc.firstLegends[n] != nil {
+		return
+	}
+	if doc.firstLegends == nil {
+		doc.firstLegends = map[*Node]*Node{}
+	}
+	doc.firstLegends[n] = child
+}
+
+// forgetLegend drops child, a `legend` that left n, from the first ones, and keeps the next.
+func (n *Node) forgetLegend(child *Node) {
+	doc := n.OwnerDocument
+	if doc == nil || doc.firstLegends[n] != child {
+		return
+	}
+	delete(doc.firstLegends, n)
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == ElementNode && c.Name == "legend" {
+			n.noteLegend(c)
+			break
+		}
+	}
 }
 
 func collectDescendantOptions(selectNode *Node) []*Node {
