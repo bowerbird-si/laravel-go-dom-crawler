@@ -943,19 +943,23 @@ func (c *xpEvalCtx) nodeSetsEqual(left, right []xpNodeRef, differ bool) bool {
 
 // nodeSetsOrdered tells whether the number of a node of one set compares with that of a node of
 // the other set: `<` and `<=` ask whether the least of the left is below the greatest of the
-// right, `>` and `>=` the other way round. A value that is not a number compares with nothing.
+// right, `>` and `>=` the other way round. A value that is not a number compares with nothing,
+// and so does a set that holds no number: its bounds are not the infinities a number can be.
 func (c *xpEvalCtx) nodeSetsOrdered(left, right []xpNodeRef, op xpBinaryOp) bool {
-	leastAndMost := func(nodes []xpNodeRef) (least, most float64) {
+	leastAndMost := func(nodes []xpNodeRef) (least, most float64, any bool) {
 		least, most = math.Inf(1), math.Inf(-1)
 		for _, node := range nodes {
 			if value := parseXPathNumber(c.stringValueOf(node)); !math.IsNaN(value) {
-				least, most = math.Min(least, value), math.Max(most, value)
+				least, most, any = math.Min(least, value), math.Max(most, value), true
 			}
 		}
-		return least, most
+		return least, most, any
 	}
-	lLeast, lMost := leastAndMost(left)
-	rLeast, rMost := leastAndMost(right)
+	lLeast, lMost, leftAny := leastAndMost(left)
+	rLeast, rMost, rightAny := leastAndMost(right)
+	if !leftAny || !rightAny {
+		return false
+	}
 	switch op {
 	case xpOpLt:
 		return lLeast < rMost

@@ -569,6 +569,23 @@ func TestNodeSetsCompareAsLibxml2ComparesThem(t *testing.T) {
 			t.Errorf("%s gives %v, want %v", c.xpath, values, c.want)
 		}
 	}
+	// A set that holds no number compares with nothing, where a number too large to be one is
+	// an infinity that compares: `b` is 400 nines and `m` as many with a minus.
+	nines := strings.Repeat("9", 400)
+	numbers := xmlCrawler(t, `<r><n>a</n><n>b</n><b>`+nines+`</b><m>-`+nines+`</m></r>`)
+	for _, c := range []struct {
+		xpath string
+		want  bool
+	}{
+		{"//n <= //b", false}, {"//n >= //m", false}, {"//b >= //n", false}, {"//m <= //n", false},
+		{"//n < //b", false}, {"//n > //m", false}, {"//b > //n", false}, {"//m < //n", false},
+		{"//b <= //b", true}, {"//b >= //m", true}, {"//m <= //b", true}, {"//m >= //m", true},
+		{"//b < //b", false}, {"//n <= //n", false}, {"//b = //b", true}, {"//m != //b", true},
+	} {
+		if values := scalars(t, numbers, c.xpath); len(values) != 1 || values[0] != c.want {
+			t.Errorf("%s gives %v, want %v", c.xpath, values, c.want)
+		}
+	}
 }
 
 // Two node-sets are compared in proportion to their size.
