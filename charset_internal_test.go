@@ -271,12 +271,12 @@ func TestTheCharsetIsReadInProportionToTheDocument(t *testing.T) {
 		{"a document of metas without a charset", `<meta name="a" content="b">`},
 		{"a document of charsets that lead nowhere", `<p charset = >`},
 	} {
-		workGrowsInProportion(t, c.name, 20000, func(n int) func() {
+		workGrowsInProportion(t, c.name, 5000, func(n int) func() {
 			document := []byte(strings.Repeat(c.tag, n))
 			return func() { contentCharset(document) }
 		})
 	}
-	workGrowsInProportion(t, "one tag of many metas", 20000, func(n int) func() {
+	workGrowsInProportion(t, "one tag of many metas", 5000, func(n int) func() {
 		document := []byte(strings.Repeat("<meta", n) + ">")
 		return func() { contentCharset(document) }
 	})

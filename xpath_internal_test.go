@@ -590,7 +590,7 @@ func TestNodeSetsCompareAsLibxml2ComparesThem(t *testing.T) {
 
 // Two node-sets are compared in proportion to their size.
 func TestNodeSetsAreComparedInProportionToTheirSize(t *testing.T) {
-	workGrowsInProportion(t, "two node-sets compared", 2000, func(n int) func() {
+	workGrowsInProportion(t, "two node-sets compared", 400, func(n int) func() {
 		crawler := htmlCrawler(t, strings.Repeat("<x>a</x>", n)+strings.Repeat("<y>b</y>", n))
 		return func() {
 			if _, err := crawler.Evaluate("//x = //y"); err != nil {

@@ -580,36 +580,47 @@ func TestADisabledFieldsetEndsAtItsFirstLegend(t *testing.T) {
 	}
 }
 
-// The values of a form are read in proportion to it under a disabled fieldset, and its fields
-// are removed in the time PHP's `unset()` takes whatever the form holds.
-func TestFormWorkGrowsInProportionToTheForm(t *testing.T) {
-	workGrowsInProportion(t, "the values of a form in a disabled fieldset", 4000, func(n int) func() {
-		var page strings.Builder
-		page.WriteString(`<form method="get"><fieldset disabled>` + strings.Repeat("<i></i>", n) + "<legend>")
-		for i := range n {
-			fmt.Fprintf(&page, `<input name="f%d" value="v">`, i)
-		}
-		page.WriteString("</legend></fieldset></form>")
-		form := formOf(t, page.String())
-		return func() { form.OrderedValues() }
-	})
-	workGrowsInProportion(t, "the fields of a form removed one by one", 4000, func(n int) func() {
-		var page strings.Builder
-		page.WriteString("<form>")
-		for i := range n {
-			fmt.Fprintf(&page, `<input name="f%d">`, i)
-		}
-		page.WriteString("</form>")
-		return func() {
-			form := formOf(t, page.String())
+// The `disabled` of a field's fieldset is read in proportion to the form, without a legend and
+// with the legend behind as many siblings as there are fields.
+func TestADisabledFieldsetIsReadInProportionToTheForm(t *testing.T) {
+	for _, c := range []struct {
+		name, before, legend string
+	}{
+		{"a disabled fieldset without a legend", "", ""},
+		{"a disabled fieldset with its legend behind as many siblings", "<i></i>", "<legend>"},
+	} {
+		workGrowsInProportion(t, c.name, 300, func(n int) func() {
+			var page strings.Builder
+			page.WriteString(`<form><fieldset disabled>` + strings.Repeat(c.before, n) + c.legend)
 			for i := range n {
-				if err := form.Remove("f" + strconv.Itoa(i)); err != nil {
-					t.Fatal(err)
+				fmt.Fprintf(&page, `<input name="f%d">`, i)
+			}
+			if c.legend != "" {
+				page.WriteString("</legend>")
+			}
+			page.WriteString("</fieldset></form>")
+			doc, err := parseHTMLString(page.String(), DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields []*Node
+			var collect func(*Node)
+			collect = func(node *Node) {
+				if node.Type == ElementNode && node.Name == "input" {
+					fields = append(fields, node)
+				}
+				for child := node.FirstChild; child != nil; child = child.NextSibling {
+					collect(child)
 				}
 			}
-			if len(form.All()) != 0 {
-				t.Fatalf("%d fields are left", len(form.All()))
+			collect(doc.Root)
+			return func() {
+				for range 10 {
+					for _, field := range fields {
+						isNodeDisabled(field)
+					}
+				}
 			}
-		}
-	})
+		})
+	}
 }

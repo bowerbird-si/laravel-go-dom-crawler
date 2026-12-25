@@ -308,26 +308,30 @@ func TestATagTheParserReadsAsTextIsNotRanked(t *testing.T) {
 	}
 }
 
-// workGrowsInProportion times what make(n) gives back run, for n and for 4n, and fails when the
-// larger takes more than ten times the smaller: work that grows with the square would take
-// sixteen. A slow machine or a loaded CI run makes both slower alike. The best of a few runs is
-// taken, with garbage collection off while timing, as that would not grow with n alike.
+// workGrowsInProportion times what make(n) gives back, for n and for 4n, five times each, and
+// fails when the larger takes more than ten times the smaller: work that grows with the square
+// would take sixteen. The sizes are kept small enough for both to lie in a machine's inner
+// cache, where time follows work and not what the cache holds: beyond it a linear loop reads
+// slower per element, which a test with large sizes mistakes for growth. A slow machine or a
+// loaded CI run makes both slower alike. The best run of each is taken, with garbage collection
+// off while timing, as that would not grow with n alike.
 func workGrowsInProportion(t *testing.T, name string, n int, make func(n int) func()) {
 	t.Helper()
 	percent := debug.SetGCPercent(-1)
 	defer debug.SetGCPercent(percent)
-	best := func(n int) time.Duration {
-		run := make(n)
-		best := time.Hour
-		for range 3 {
-			start := time.Now()
-			run()
-			best = min(best, time.Since(start))
-		}
-		return best
+	small, large := make(n), make(4*n)
+	bestSmall, bestLarge := time.Hour, time.Hour
+	for range 5 {
+		start := time.Now()
+		small()
+		bestSmall = min(bestSmall, time.Since(start))
+		start = time.Now()
+		large()
+		bestLarge = min(bestLarge, time.Since(start))
 	}
-	if small, large := best(n), best(4*n); large > 10*small {
-		t.Errorf("%s: %d take %v and %d take %v, more than ten times as much", name, n, small, 4*n, large)
+	t.Logf("%s: %d take %v, %d take %v", name, n, bestSmall, 4*n, bestLarge)
+	if bestLarge > 10*bestSmall {
+		t.Errorf("%s: more than ten times as much", name)
 	}
 }
 
@@ -335,7 +339,7 @@ func workGrowsInProportion(t *testing.T, name string, n int, make func(n int) fu
 // of a tag, not with their product.
 func TestSuspectsAreMatchedInProportionToTheTree(t *testing.T) {
 	// n elements that match no tag stand below 2n tags the pass left alone.
-	workGrowsInProportion(t, "elements that match no tag", 8000, func(n int) func() {
+	workGrowsInProportion(t, "elements that match no tag", 300, func(n int) func() {
 		scan := &htmlScan{suspects: make([][]html.Attribute, 2*n)}
 		for index := range scan.suspects {
 			scan.suspects[index] = []html.Attribute{{Key: "b", Val: "1"}, {Key: "c", Val: "2"}}
@@ -347,7 +351,7 @@ func TestSuspectsAreMatchedInProportionToTheTree(t *testing.T) {
 		return func() { scan.restoreSuspects(root) }
 	})
 	// An element with n attributes takes the one tag, which has them in the other order.
-	workGrowsInProportion(t, "a tag with many attributes", 6000, func(n int) func() {
+	workGrowsInProportion(t, "a tag with many attributes", 1500, func(n int) func() {
 		written := make([]html.Attribute, n)
 		for index := range written {
 			written[index] = html.Attribute{Key: "a" + strconv.Itoa(index), Val: "v" + strconv.Itoa(index)}

@@ -228,15 +228,17 @@ func TestWhatXMLNamespacesForbidsIsRefused(t *testing.T) {
 // namespace declarations.
 func TestXMLIsReadInProportionToItsSize(t *testing.T) {
 	limits := DefaultLimits()
-	workGrowsInProportion(t, "an XML document of prefixed elements", 5000, func(n int) func() {
-		document := `<r xmlns:p="urn:p">` + strings.Repeat(`<p:e a="1">t</p:e>`, n) + `</r>`
+	// Each element has six prefixed names: its own and those of five attributes.
+	workGrowsInProportion(t, "an XML document of prefixed elements", 200, func(n int) func() {
+		document := `<r xmlns:p="urn:p">` +
+			strings.Repeat(`<p:e p:a="1" p:b="2" p:c="3" p:d="4" p:f="5">t</p:e>`, n) + `</r>`
 		return func() {
 			if _, err := parseXMLDocument(document, limits); err != nil {
 				t.Fatal(err)
 			}
 		}
 	})
-	workGrowsInProportion(t, "an XML document under many namespace declarations", 1500, func(n int) func() {
+	workGrowsInProportion(t, "an XML document under many namespace declarations", 300, func(n int) func() {
 		var declarations strings.Builder
 		for i := range n {
 			fmt.Fprintf(&declarations, ` xmlns:p%d="urn:%d"`, i, i)
