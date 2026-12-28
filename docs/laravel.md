@@ -1,6 +1,6 @@
 # Laravel integration
 
-Register `laraveldomcrawler` in a Laravel for Go v0.5.0 application to share resource limits across handlers, crawl HTTP client responses, and assert rendered HTML in `webtest` tests.
+Register `laraveldomcrawler` in a Laravel for Go v0.7.0 application to share resource limits across handlers, crawl HTTP client responses, and assert rendered HTML in `webtest` tests.
 
 ## Registering the package
 
