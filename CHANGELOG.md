@@ -6,6 +6,18 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** XML namespace and duplicate attribute errors use new messages.
+- **Breaking:** The exported `Version` constant now reports `0.3.0` instead of `0.1.0`.
+
+### Migration from 0.2
+
+Namespace errors and duplicate XML attributes now use the same wording in Go and Rust.
+For example, `<a b="1" b="2"/>` gives `XML parse error: duplicate attribute 'b' at 1:10`.
+Match `ErrXmlParse` instead of comparing the message.
+Update checks against `domcrawler.Version` to expect `0.3.0`.
+
 ## [0.2.0] - 2026-12-28
 
 Requires `go.laravel.com` v0.7.0 (was v0.5.0).

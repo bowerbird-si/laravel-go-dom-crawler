@@ -193,19 +193,19 @@ func TestWithoutAnEncodingCharactersBeyondASCIIAreReferences(t *testing.T) {
 // port's reader refuses it: libxml2 reads some of it, and fails on the rest without a word.
 func TestWhatXMLNamespacesForbidsIsRefused(t *testing.T) {
 	for _, c := range [][2]string{
-		{`<a xmlns:q="http://www.w3.org/XML/1998/namespace"/>`, "the 'xml' namespace URI is used for not 'xml' prefix at 1:4"},
-		{`<a xmlns:p="urn:p" xmlns="http://www.w3.org/XML/1998/namespace"/>`, "the 'xml' namespace URI is used for not 'xml' prefix at 1:20"},
-		{"<r>\n<a xmlns:q=\"http://www.w3.org/XML/1998/namespace\"/>", "the 'xml' namespace URI is used for not 'xml' prefix at 2:4"},
-		{`<a xmlns:xml="urn:x"/>`, "'xml' namespace prefix mapped to wrong URI at 1:4"},
-		{`<a xmlns:xml=""/>`, "'xml' namespace prefix mapped to wrong URI at 1:4"},
-		{`<a xmlns:p="urn:p" xmlns="http://www.w3.org/2000/xmlns/"/>`, "the 'xmlns' URI is used at 1:20, but it must not be declared"},
-		{`<a xmlns:q="urn:a" xmlns:q="urn:b"/>`, "namespace 'q' at 1:20 is already defined"},
-		{`<a xmlns:p="urn:p" xmlns="urn:a" xmlns="urn:b"/>`, "the default namespace at 1:34 is already defined"},
-		{`<a b="1" b="2"/>`, "attribute 'b' at 1:10 is already defined"},
-		{`<a xmlns:p="urn:x" xmlns:q="urn:x" p:b="1" q:b="2"/>`, "attribute 'b' at 1:44 is already defined"},
-		{`<xmlns:q/>`, "the 'xmlns' prefix is used at 1:2, but it must not be"},
-		{`<a><q:b/></a>`, "an unknown namespace prefix 'q' at 1:5"},
-		{`<a q:b="1"/>`, "an unknown namespace prefix 'q' at 1:4"},
+		{`<a xmlns:q="http://www.w3.org/XML/1998/namespace"/>`, "only 'xml' may use the XML namespace URI at 1:4"},
+		{`<a xmlns:p="urn:p" xmlns="http://www.w3.org/XML/1998/namespace"/>`, "only 'xml' may use the XML namespace URI at 1:20"},
+		{"<r>\n<a xmlns:q=\"http://www.w3.org/XML/1998/namespace\"/>", "only 'xml' may use the XML namespace URI at 2:4"},
+		{`<a xmlns:xml="urn:x"/>`, "wrong URI for prefix 'xml' at 1:4"},
+		{`<a xmlns:xml=""/>`, "wrong URI for prefix 'xml' at 1:4"},
+		{`<a xmlns:p="urn:p" xmlns="http://www.w3.org/2000/xmlns/"/>`, "reserved xmlns URI at 1:20"},
+		{`<a xmlns:q="urn:a" xmlns:q="urn:b"/>`, "duplicate namespace 'q' at 1:20"},
+		{`<a xmlns:p="urn:p" xmlns="urn:a" xmlns="urn:b"/>`, "duplicate default namespace at 1:34"},
+		{`<a b="1" b="2"/>`, "duplicate attribute 'b' at 1:10"},
+		{`<a xmlns:p="urn:x" xmlns:q="urn:x" p:b="1" q:b="2"/>`, "duplicate attribute 'b' at 1:44"},
+		{`<xmlns:q/>`, "reserved prefix 'xmlns' at 1:2"},
+		{`<a><q:b/></a>`, "undeclared prefix 'q' at 1:5"},
+		{`<a q:b="1"/>`, "undeclared prefix 'q' at 1:4"},
 	} {
 		if _, err := parseXML(c[0], DefaultLimits()); err == nil || err.Error() != "XML parse error: "+c[1] {
 			t.Errorf("parsing %s gives %v, want %q", c[0], err, "XML parse error: "+c[1])

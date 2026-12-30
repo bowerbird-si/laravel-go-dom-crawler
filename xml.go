@@ -209,7 +209,7 @@ func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (
 		return strconv.Itoa(line) + ":" + strconv.Itoa(column)
 	}
 	if _, prefix, _ := splitName(name); prefix == "xmlns" {
-		return nil, xmlParse("the 'xmlns' prefix is used at %s, but it must not be", readerPos(1))
+		return nil, xmlParse("reserved prefix 'xmlns' at %s", readerPos(1))
 	}
 	var own []NsDecl
 	var unbound []string
@@ -225,17 +225,17 @@ func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (
 		uri := attributeValue(attr.value)
 		switch {
 		case uri == xmlnsNamespaceURI:
-			return nil, xmlParse("the 'xmlns' URI is used at %s, but it must not be declared", readerPos(attr.at))
+			return nil, xmlParse("reserved xmlns URI at %s", readerPos(attr.at))
 		case !isDefault && prefix == "xml" && uri != xmlNamespaceURI:
-			return nil, xmlParse("'xml' namespace prefix mapped to wrong URI at %s", readerPos(attr.at))
+			return nil, xmlParse("wrong URI for prefix 'xml' at %s", readerPos(attr.at))
 		case (isDefault || prefix != "xml") && uri == xmlNamespaceURI:
-			return nil, xmlParse("the 'xml' namespace URI is used for not 'xml' prefix at %s", readerPos(attr.at))
+			return nil, xmlParse("only 'xml' may use the XML namespace URI at %s", readerPos(attr.at))
 		}
 		if _, again := declared[prefix]; again {
 			if isDefault {
-				return nil, xmlParse("the default namespace at %s is already defined", readerPos(attr.at))
+				return nil, xmlParse("duplicate default namespace at %s", readerPos(attr.at))
 			}
-			return nil, xmlParse("namespace '%s' at %s is already defined", prefix, readerPos(attr.at))
+			return nil, xmlParse("duplicate namespace '%s' at %s", prefix, readerPos(attr.at))
 		}
 		declared[prefix] = uri
 		// A declaration with a prefix and no URI declares nothing: libxml2 drops it, as it does
@@ -283,7 +283,7 @@ func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (
 		if boundToNothing(el, parent, prefix) {
 			return "", nil
 		}
-		return "", xmlParse("an unknown namespace prefix '%s' at %s", prefix, readerPos(at))
+		return "", xmlParse("undeclared prefix '%s' at %s", prefix, readerPos(at))
 	}
 
 	if hasPrefix, prefix, local := splitName(name); hasPrefix {
@@ -323,7 +323,7 @@ func xmlElement(input string, at int, doc *Document, parent *Node, tag string) (
 			}
 		}
 		if seen[expanded] {
-			return nil, xmlParse("attribute '%s' at %s is already defined", copied.LocalName, readerPos(attr.at))
+			return nil, xmlParse("duplicate attribute '%s' at %s", copied.LocalName, readerPos(attr.at))
 		}
 		seen[expanded] = true
 		el.Attrs = append(el.Attrs, copied)

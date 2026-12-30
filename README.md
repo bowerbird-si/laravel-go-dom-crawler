@@ -1,7 +1,7 @@
 # laravel-go-dom-crawler
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-dom-crawler/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-dom-crawler/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-dom-crawler) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-dom-crawler/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20331%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT AND BSD-3-Clause](https://img.shields.io/badge/licence-MIT%20AND%20BSD--3--Clause-blue?style=flat)](#status-and-licence) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-dom-crawler/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-dom-crawler/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-dom-crawler) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-dom-crawler/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20342%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT AND BSD-3-Clause](https://img.shields.io/badge/licence-MIT%20AND%20BSD--3--Clause-blue?style=flat)](#status-and-licence) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Go port of [`symfony/dom-crawler`](https://github.com/symfony/dom-crawler): HTML and XML DOM navigation, CSS3-to-XPath selector compilation, links, images, forms and base-URI resolution.
@@ -68,14 +68,14 @@ Follows [symfony/dom-crawler](https://github.com/symfony/dom-crawler) 8.2.1 (com
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 36 | 31 | 5 | 0 | 331 | 2026-12-24 |
+| full | 36 | 31 | 5 | 0 | 342 | 2026-12-30 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-dom-crawler/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
 
 ## Differences from PHP
 
-31 of the 36 abilities [`parity.toml`](parity.toml) tracks answer as PHP does, on the 331 conformance fixtures. Five differ on purpose:
+31 of the 36 abilities [`parity.toml`](parity.toml) tracks answer as PHP does, on the 342 conformance fixtures. Five differ on purpose:
 
 - **HTML and XML parsing (`NewFromHTML`, `NewFromXML`, `AddContent`):** HTML is parsed with `golang.org/x/net/html` and XML with `encoding/xml`, not with PHP's extensions. Where PHP's HTML5 parser (lexbor) departs from the WHATWG algorithm, the port keeps the algorithm's result. lexbor drops everything that follows `<area>`, `<base>`, `<basefont>`, `<col>`, `<frame>`, `<input>`, `<link>` or `<param>` inside SVG or MathML, and everything that follows `<isindex>`. It also rebuilds an open formatting element, such as an unclosed `<b>`, inside a `<textarea>` that follows it. The charsets are found as PHP finds them; the bytes are then decoded with the encodings of the Encoding Standard, where PHP's parser has no characters for the second half of Shift_JIS (lead bytes `E1` to `FB`: the rarer kanji and the vendor rows) and answers `U+FFFD` for them. Malformed XML is `ErrXmlParse`, where PHP's `loadXML()` fails without a word and the crawler stays empty. A DTD is `ErrXmlParse` too, where PHP reads it and expands its entities, and so is a namespace prefix the document never declares, where libxml2 keeps the name as written, without a namespace. An encoding that only libxml2 knows, such as `UTF-7`, is `ErrXmlParse`.
 - **Invalid XPath (`Evaluate`, `FilterXPath`):** an expression libxml2 cannot evaluate, such as `name('x')` on an element, `position()` outside a predicate or `1 | "a"`, is `ErrInvalidXPath`; PHP warns and answers `false` or an empty crawler. The port also refuses three malformed forms libxml2 2.9.14 reads silently: a function call without its `)` at the end (`string(`), a trailing `|`, and a step without a node test (`///e`). Conversely, libxml2 refuses an absolute path that starts with a non-ASCII name once it is part of a larger expression (`count(/é)`), which the port evaluates.
@@ -105,7 +105,7 @@ See [Getting started](docs/getting-started.md), [Laravel integration](docs/larav
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-114 tests · 331 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+114 tests · 342 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
@@ -130,7 +130,7 @@ Based on [symfony/dom-crawler](https://github.com/symfony/dom-crawler) and [symf
 Maintenance status: active.
 
 <!-- kit:licence -->
-Licence: `MIT AND BSD-3-Clause`. The [MIT licence](LICENSE) covers the code. See [NOTICE](NOTICE) and [LICENSES/](LICENSES/) for bundled data.
+Licence: `MIT AND BSD-3-Clause`. See the [MIT licence](LICENSE). See [NOTICE](NOTICE) and [LICENSES/](LICENSES/) for third-party licences.
 <!-- /kit:licence -->
 
 Community package, not affiliated with Laravel.

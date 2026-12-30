@@ -12,13 +12,13 @@ url = "https://github.com/symfony/dom-crawler"
 [fixtures]
 # The fixtures come from their owner, the Rust port of symfony/dom-crawler.
 # `scripts/kit parity sync` copies them into `path`; ability ids are shared.
-count = 331
-source = "github.com/bowerbird-si/laravel-rust-dom-crawler@5bb1794ae0a09bfad0d00bdaf047438fb70fced6:conformance/fixtures"
+count = 342
+source = "github.com/bowerbird-si/laravel-rust-dom-crawler@83b63e6bd02b62351c42ef18f688fac42f9aa289:conformance/fixtures"
 path = "testdata/conformance"
 
 [parity]
 level = "full"
-verified = 2026-12-24
+verified = 2026-12-30
 
 # ---------------------------------------------------------------------------
 # CSS3 selector to XPath compilation (symfony/css-selector v8.2.1)

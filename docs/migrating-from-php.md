@@ -107,3 +107,9 @@ Go conventions to keep in mind when porting code:
 - **Errors as values:** an operation that throws `InvalidArgumentException`, `LogicException`, `SyntaxErrorException` or `ExpressionErrorException` in PHP returns an error. Each is an `*domcrawler.Error` or an error of `cssselector`, and `domcrawler.PHPErrorClass(err)` or `cssselector.PHPErrorClass(err)` names the class of the PHP exception it stands for. The sentinels (`ErrEmptyNodeList`, `ErrInvalidNode`, `ErrInvalidArgument`, `ErrFieldNotFound`, `ErrRelativeURIWithoutBase`, `ErrUnknownNamespace`, `ErrLimitExceeded`, `ErrXmlParse`, `cssselector.ErrSyntax`, `cssselector.ErrExpression`) answer `errors.Is` for every error of their kind.
 - **Temporary files:** PHP removes the copies `FileFormField::upload()` makes when the request ends. In Go, call `form.Cleanup()` when the form is done.
 - **Safety limits:** the limits of `domcrawler.DefaultLimits()` and `cssselector.DefaultLimits()` are always on; they are PHP's own where it has one, such as Symfony's limit of 512 parts in a selector, and the port's own elsewhere. [Security](security.md) lists them.
+
+## XML diagnostics in 0.3
+
+Namespace errors and duplicate XML attributes now use the same wording in Go and Rust.
+For example, `<a b="1" b="2"/>` gives `XML parse error: duplicate attribute 'b' at 1:10`.
+Match `ErrXmlParse` instead of comparing the message.
